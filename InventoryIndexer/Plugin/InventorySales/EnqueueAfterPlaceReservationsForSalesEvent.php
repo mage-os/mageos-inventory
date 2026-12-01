@@ -7,7 +7,10 @@ declare(strict_types=1);
 
 namespace Magento\InventoryIndexer\Plugin\InventorySales;
 
+use Magento\Framework\App\ObjectManager;
+use Magento\Framework\App\ResourceConnection;
 use Magento\Framework\MessageQueue\PublisherInterface;
+use Magento\Framework\Model\CallbackPool;
 use Magento\InventoryIndexer\Model\Queue\ReservationData;
 use Magento\InventoryIndexer\Model\Queue\ReservationDataFactory;
 use Magento\InventorySalesApi\Api\PlaceReservationsForSalesEventInterface;
@@ -17,6 +20,9 @@ use Magento\InventorySalesApi\Model\GetAssignedStockIdForWebsiteInterface;
 
 /**
  * Enqueue reservations processing after appending in order to recalculate index salability status.
+ *
+ * When reservations are placed inside a DB transaction (e.g. shipment save), the message is published after the
+ * outermost commit, so the consumer never evaluates salability against uncommitted (invisible) data.
  */
 class EnqueueAfterPlaceReservationsForSalesEvent
 {
@@ -41,22 +47,33 @@ class EnqueueAfterPlaceReservationsForSalesEvent
     private $reservationDataFactory;
 
     /**
+     * @var ResourceConnection
+     */
+    private $resourceConnection;
+
+    /**
      * @param PublisherInterface $publisher
      * @param GetAssignedStockIdForWebsiteInterface $getAssignedStockIdForWebsite
      * @param ReservationDataFactory $reservationDataFactory
+     * @param ResourceConnection|null $resourceConnection
      */
     public function __construct(
         PublisherInterface $publisher,
         GetAssignedStockIdForWebsiteInterface $getAssignedStockIdForWebsite,
-        ReservationDataFactory $reservationDataFactory
+        ReservationDataFactory $reservationDataFactory,
+        ?ResourceConnection $resourceConnection = null
     ) {
         $this->publisher = $publisher;
         $this->getAssignedStockIdForWebsite = $getAssignedStockIdForWebsite;
         $this->reservationDataFactory = $reservationDataFactory;
+        $this->resourceConnection = $resourceConnection
+            ?? ObjectManager::getInstance()->get(ResourceConnection::class);
     }
 
     /**
-     * Publish reservation data for reindex.
+     * Publish reservation data for reindex, deferred until commit when a transaction is open.
+     *
+     * Commit callbacks run from AbstractResource::commit() at transaction level 0 and are discarded on rollback.
      *
      * @param PlaceReservationsForSalesEventInterface $subject
      * @param void $result
@@ -72,10 +89,18 @@ class EnqueueAfterPlaceReservationsForSalesEvent
         array $items,
         SalesChannelInterface $salesChannel
     ): void {
-        $this->publisher->publish(
-            self::TOPIC_RESERVATIONS_UPDATE_SALABILITY_STATUS,
-            $this->getReservationsDataObject($salesChannel, $items)
-        );
+        $reservationData = $this->getReservationsDataObject($salesChannel, $items);
+        $publish = function () use ($reservationData): void {
+            $this->publisher->publish(self::TOPIC_RESERVATIONS_UPDATE_SALABILITY_STATUS, $reservationData);
+        };
+
+        $connection = $this->resourceConnection->getConnection();
+        if ($connection->getTransactionLevel() > 0) {
+            CallbackPool::attach(spl_object_hash($connection), $publish);
+            return;
+        }
+
+        $publish();
     }
 
     /**
