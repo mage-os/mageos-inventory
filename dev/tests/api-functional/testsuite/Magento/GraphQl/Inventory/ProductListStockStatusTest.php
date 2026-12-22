@@ -65,7 +65,8 @@ class ProductListStockStatusTest extends GraphQlAbstract
     public function testStockStatusOfAllProductsInOneQuery(): void
     {
         // The config fixture is applied after the data fixtures, so out-of-stock products need a reindex to be listed.
-        Bootstrap::getObjectManager()->get(IndexerProcessor::class)->reindexAllInvalid();
+        // A full reindex also covers the "Update by Schedule" mode, where changed products do not invalidate the index.
+        Bootstrap::getObjectManager()->get(IndexerProcessor::class)->reindexAll();
 
         $expected = [
             'simple-in' => 'IN_STOCK',

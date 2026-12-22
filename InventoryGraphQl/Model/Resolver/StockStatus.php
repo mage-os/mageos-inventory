@@ -17,33 +17,35 @@ use Magento\Framework\GraphQl\Query\Resolver\BatchResponseFactory;
 use Magento\Framework\GraphQl\Query\Resolver\ContextInterface;
 use Magento\Framework\GraphQl\Query\Resolver\ValueFactory;
 use Magento\InventoryCatalog\Model\GetStockIdForCurrentWebsite;
-use Magento\InventorySalesApi\Api\AreProductsSalableInterface;
+use Magento\InventorySalesApi\Model\GetStockItemsDataInterface;
+use Psr\Log\LoggerInterface;
 
 /**
- * Resolve stock status per product-type field and execution wave with a batched salability check.
+ * Resolve stock status of several products after loading their stock data with one query.
+ *
+ * Every product is still answered by StockStatusProvider, so plugins on that resolver apply.
  *
  * @SuppressWarnings(PHPMD.CouplingBetweenObjects)
  */
 class StockStatus implements BatchResolverInterface
 {
-    private const IN_STOCK = "IN_STOCK";
-    private const OUT_OF_STOCK = "OUT_OF_STOCK";
-
     /**
      * Initialize stock-status resolution dependencies.
      *
      * @param GetStockIdForCurrentWebsite $getStockIdForCurrentWebsite
-     * @param AreProductsSalableInterface $areProductsSalable
+     * @param GetStockItemsDataInterface $getStockItemsData
      * @param StockStatusProvider $stockStatusProvider
      * @param ValueFactory $valueFactory
      * @param BatchResponseFactory $batchResponseFactory
+     * @param LoggerInterface $logger
      */
     public function __construct(
         private readonly GetStockIdForCurrentWebsite $getStockIdForCurrentWebsite,
-        private readonly AreProductsSalableInterface $areProductsSalable,
+        private readonly GetStockItemsDataInterface $getStockItemsData,
         private readonly StockStatusProvider $stockStatusProvider,
         private readonly ValueFactory $valueFactory,
-        private readonly BatchResponseFactory $batchResponseFactory
+        private readonly BatchResponseFactory $batchResponseFactory,
+        private readonly LoggerInterface $logger
     ) {
     }
 
@@ -52,30 +54,40 @@ class StockStatus implements BatchResolverInterface
      */
     public function resolve(ContextInterface $context, Field $field, array $requests): BatchResponse
     {
-        $skus = [];
-        foreach ($requests as $key => $request) {
-            $sku = $this->getBatchableSku($request);
-            if ($sku !== null) {
-                $skus[$key] = $sku;
-            }
-        }
+        $this->preloadStockData($requests);
 
         $response = $this->batchResponseFactory->create();
-        try {
-            $salability = $skus ? $this->getSalability($skus) : [];
-        } catch (\Throwable $e) {
-            $salability = [];
-        }
-        foreach ($requests as $key => $request) {
-            if (!isset($salability[$key])) {
-                $response->addResponse($request, $this->resolveSingle($field, $context, $request));
-                continue;
-            }
-
-            $response->addResponse($request, $salability[$key] ? self::IN_STOCK : self::OUT_OF_STOCK);
+        foreach ($requests as $request) {
+            $response->addResponse($request, $this->resolveSingle($field, $context, $request));
         }
 
         return $response;
+    }
+
+    /**
+     * Load the stock data of all products into the request cache of GetStockItemsDataInterface in the graphql area
+     *
+     * A failure is only logged, because every product is looked up on its own when its data is not cached.
+     *
+     * @param BatchRequestItemInterface[] $requests
+     * @return void
+     */
+    private function preloadStockData(array $requests): void
+    {
+        try {
+            $skus = [];
+            foreach ($requests as $request) {
+                $sku = $this->getSkuToPreload($request);
+                if ($sku !== null) {
+                    $skus[$sku] = $sku;
+                }
+            }
+            if (count($skus) > 1) {
+                $this->getStockItemsData->execute(array_values($skus), $this->getStockIdForCurrentWebsite->execute());
+            }
+        } catch (\Throwable $e) {
+            $this->logger->warning('Unable to preload stock data for stock_status.', ['exception' => $e]);
+        }
     }
 
     /**
@@ -106,73 +118,25 @@ class StockStatus implements BatchResolverInterface
     }
 
     /**
-     * Get the SKU to check in the batch, or null when the single product resolver has to handle the request
+     * Get the SKU StockStatusProvider will look up, or null when it does not need stock data or reports an error
      *
      * @param BatchRequestItemInterface $request
      * @return string|null
      */
-    private function getBatchableSku(BatchRequestItemInterface $request): ?string
+    private function getSkuToPreload(BatchRequestItemInterface $request): ?string
     {
-        try {
-            $value = $request->getValue() ?? [];
-            $product = $value['model'] ?? null;
-            if (!$product instanceof ProductInterface || $this->isBundleToBeBought($product)) {
-                return null;
-            }
-            if (empty($product->getOptions())) {
-                $sku = $product->getSku();
-            } else {
-                $sku = $value['sku'] ?? null;
-            }
-        } catch (\Throwable $e) {
+        $value = $request->getValue() ?? [];
+        $product = $value['model'] ?? null;
+        if (!$product instanceof ProductInterface || $this->isBundleToBeBought($product)) {
             return null;
         }
+        $sku = empty($product->getOptions()) ? $product->getSku() : ($value['sku'] ?? null);
 
         return is_string($sku) ? $sku : null;
     }
 
     /**
-     * Get the salability of each requested SKU, keyed like the given SKUs; SKUs without a result are left out
-     *
-     * @param string[] $skus
-     * @return bool[]
-     */
-    private function getSalability(array $skus): array
-    {
-        $stockId = $this->getStockIdForCurrentWebsite->execute();
-        $uniqueSkus = array_values(array_unique($skus));
-        $salableBySku = [];
-        foreach ($this->areProductsSalable->execute($uniqueSkus, $stockId) as $result) {
-            $salableBySku[(string)$result->getSku()] = $result->isSalable();
-        }
-
-        $salability = [];
-        $unresolved = [];
-        foreach ($skus as $key => $sku) {
-            if (isset($unresolved[$sku])) {
-                continue;
-            }
-            // A multi-SKU lookup can leave out SKUs that a single-SKU lookup still resolves through its fallback.
-            if (!isset($salableBySku[$sku])) {
-                try {
-                    $result = current($this->areProductsSalable->execute([$sku], $stockId));
-                } catch (\Throwable $e) {
-                    $result = false;
-                }
-                if (!$result) {
-                    $unresolved[$sku] = true;
-                    continue;
-                }
-                $salableBySku[$sku] = $result->isSalable();
-            }
-            $salability[$key] = $salableBySku[$sku];
-        }
-
-        return $salability;
-    }
-
-    /**
-     * Bundles intended to be bought are checked by their selections and keep the single product resolver
+     * Bundles intended to be bought are checked by their selections and not by their own stock data
      *
      * @param ProductInterface $product
      * @return bool

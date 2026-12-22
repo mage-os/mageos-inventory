@@ -14,13 +14,12 @@ use Magento\Framework\GraphQl\Query\QueryProcessor;
 use Magento\Framework\GraphQl\Schema\SchemaGenerator;
 use Magento\Framework\Indexer\IndexerRegistry;
 use Magento\GraphQl\Model\Query\ContextFactory;
-use Magento\InventoryGraphQl\Model\Resolver\StockStatus;
-use Magento\InventoryGraphQl\Model\Resolver\StockStatusProvider;
-use Magento\InventorySalesApi\Api\AreProductsSalableInterface;
+use Magento\InventoryIndexer\Model\ResourceModel\GetStockItemsData;
 use Magento\TestFramework\Fixture\AppArea;
 use Magento\TestFramework\Fixture\AppIsolation;
 use Magento\TestFramework\Fixture\DataFixture;
 use Magento\TestFramework\Fixture\DataFixtureStorageManager;
+use Magento\TestFramework\Fixture\DbIsolation;
 use Magento\TestFramework\Helper\Bootstrap;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -30,6 +29,7 @@ use PHPUnit\Framework\TestCase;
  */
 #[AppArea('graphql')]
 #[AppIsolation(true)]
+#[DbIsolation(false)]
 class StockStatusTest extends TestCase
 {
     /**
@@ -68,18 +68,15 @@ class StockStatusTest extends TestCase
         $products = $this->createStub(Products::class);
         $products->method('resolve')->willReturn(['items' => $items]);
         $objectManager->addSharedInstance($products, Products::class, true);
-        $salability = $objectManager->get(AreProductsSalableInterface::class);
+        $stockItemsData = $objectManager->get(GetStockItemsData::class);
         $calls = [];
-        $spy = $this->createMock(AreProductsSalableInterface::class);
-        $spy->expects($this->exactly(count($expectedBatches)))
-            ->method('execute')
-            ->willReturnCallback(function (array $skus, int $stockId) use (&$calls, $salability): array {
+        $spy = $this->createStub(GetStockItemsData::class);
+        $spy->method('execute')
+            ->willReturnCallback(function (array $skus, int $stockId) use (&$calls, $stockItemsData): array {
                 $calls[] = $skus;
-                return $salability->execute($skus, $stockId);
+                return $stockItemsData->execute($skus, $stockId);
             });
-        $objectManager->addSharedInstance($spy, AreProductsSalableInterface::class, true);
-        $objectManager->removeSharedInstance(StockStatus::class, true);
-        $objectManager->removeSharedInstance(StockStatusProvider::class, true);
+        $objectManager->addSharedInstance($spy, GetStockItemsData::class, true);
 
         try {
             $query = '{ products { items { sku stock_status } } }';
@@ -104,9 +101,7 @@ class StockStatusTest extends TestCase
             $this->assertSame($expectedBatches, $calls);
         } finally {
             $objectManager->removeSharedInstance(Products::class, true);
-            $objectManager->removeSharedInstance(StockStatus::class, true);
-            $objectManager->removeSharedInstance(StockStatusProvider::class, true);
-            $objectManager->addSharedInstance($salability, AreProductsSalableInterface::class, true);
+            $objectManager->addSharedInstance($stockItemsData, GetStockItemsData::class, true);
         }
     }
 
