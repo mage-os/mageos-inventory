@@ -59,11 +59,17 @@ class GetProductAvailableQtyBySkuList implements GetProductAvailableQtyBySkuList
                 'quantity' => new \Zend_Db_Expr(sprintf('SUM(isi.%s)', SourceItemInterface::QUANTITY)),
             ]
         );
-        $result = array_fill_keys($skus, null);
+        $quantities = [];
         foreach ($connection->fetchAll($select) as $item) {
             if ($item['count'] > 0) {
-                $result[$item['sku']] = (float) $item['quantity'];
+                $quantities[mb_strtolower((string) $item['sku'])] = (float) $item['quantity'];
             }
+        }
+
+        // The database matches SKUs case-insensitively, so rows are mapped back to the requested SKUs.
+        $result = [];
+        foreach ($skus as $sku) {
+            $result[$sku] = $quantities[mb_strtolower((string) $sku)] ?? null;
         }
         return $result;
     }

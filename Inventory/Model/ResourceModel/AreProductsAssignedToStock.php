@@ -48,9 +48,15 @@ class AreProductsAssignedToStock implements AreProductsAssignedToStockInterface
             ]
         );
 
-        $result = array_fill_keys($skus, false);
+        $assigned = [];
         foreach ($connection->fetchAll($select) as $item) {
-            $result[$item['sku']] = $item['count'] > 0;
+            $assigned[mb_strtolower((string) $item['sku'])] = $item['count'] > 0;
+        }
+
+        // The database matches SKUs case-insensitively, so rows are mapped back to the requested SKUs.
+        $result = [];
+        foreach ($skus as $sku) {
+            $result[$sku] = $assigned[mb_strtolower((string) $sku)] ?? false;
         }
         return $result;
     }

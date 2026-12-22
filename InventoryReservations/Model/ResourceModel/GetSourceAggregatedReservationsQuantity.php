@@ -79,13 +79,16 @@ class GetSourceAggregatedReservationsQuantity
             )
             ->group(ReservationInterface::SKU);
 
-        $result = $connection->fetchPairs($select);
-        foreach ($skus as $sku) {
-            if (!isset($result[$sku])) {
-                $result[$sku] = 0;
-            }
+        $quantities = [];
+        foreach ($connection->fetchPairs($select) as $sku => $quantity) {
+            $quantities[mb_strtolower((string) $sku)] = (float) $quantity;
         }
 
-        return array_map(static fn ($value) => (float)$value, $result);
+        // The database matches SKUs case-insensitively, so rows are mapped back to the requested SKUs.
+        $result = [];
+        foreach ($skus as $sku) {
+            $result[$sku] = $quantities[mb_strtolower((string) $sku)] ?? 0.0;
+        }
+        return $result;
     }
 }
