@@ -99,6 +99,39 @@ class GetQuantityInformationPerSourceBySkusTest extends TestCase
         );
     }
 
+    public function testExecuteMatchesSourceCodesCaseInsensitively(): void
+    {
+        $sourceItem = $this->createConfiguredStub(
+            SourceItemInterface::class,
+            ['getSku' => 'sku1', 'getSourceCode' => 'SOURCE_CODE1', 'getQuantity' => 100.00, 'getStatus' => 1]
+        );
+        $source = $this->createConfiguredStub(SourceInterface::class, $this->sources['source_code1']);
+        $searchCriteriaBuilder = $this->createStub(SearchCriteriaBuilder::class);
+        $searchCriteriaBuilder->method('addFilter')->willReturnSelf();
+        $searchCriteriaBuilder->method('create')->willReturn($this->createStub(SearchCriteria::class));
+        $this->searchCriteriaBuilderFactory->method('create')->willReturn($searchCriteriaBuilder);
+        $this->sourceItemRepository->method('getList')->willReturn(
+            $this->createConfiguredStub(SourceItemSearchResultsInterface::class, ['getItems' => [$sourceItem]])
+        );
+        $this->sourceRepository->method('getList')->willReturn(
+            $this->createConfiguredStub(SourceSearchResultsInterface::class, ['getItems' => [$source]])
+        );
+
+        $this->assertSame(
+            [
+                'sku1' => [
+                    [
+                        SourceItemInterface::SOURCE_CODE => 'source_code1',
+                        SourceItemInterface::QUANTITY => 100.00,
+                        'source_name' => 'source_name1',
+                        SourceItemInterface::STATUS => 1,
+                    ],
+                ],
+            ],
+            $this->model->execute(['sku1'])
+        );
+    }
+
     public function testExecute(): void
     {
         $skus = ['sku1', 'sku2', 'sku3'];

@@ -7,7 +7,9 @@ declare(strict_types=1);
 
 namespace Magento\InventoryCatalog\Model;
 
+use Magento\Framework\App\ObjectManager;
 use Magento\Framework\Validation\ValidationException;
+use Magento\Inventory\Model\ResourceModel\GetCanonicalSourceCodes;
 use Magento\InventoryCatalogApi\Api\BulkSourceUnassignInterface;
 use Magento\InventoryCatalogApi\Api\DefaultSourceProviderInterface;
 use Magento\InventoryCatalogApi\Model\BulkSourceUnassignValidatorInterface;
@@ -51,6 +53,11 @@ class BulkSourceUnassign implements BulkSourceUnassignInterface
     private $getProductIdsBySkus;
 
     /**
+     * @var GetCanonicalSourceCodes
+     */
+    private readonly GetCanonicalSourceCodes $getCanonicalSourceCodes;
+
+    /**
      * MassProductSourceAssign constructor.
      * @param BulkSourceUnassignValidatorInterface $unassignValidator
      * @param BulkSourceUnassignResource $bulkSourceUnassign
@@ -58,6 +65,7 @@ class BulkSourceUnassign implements BulkSourceUnassignInterface
      * @param GetProductIdsBySkus $getProductIdsBySkus
      * @param SourceIndexer $sourceIndexer
      * @param LegacyIndexer $legacyIndexer
+     * @param GetCanonicalSourceCodes|null $getCanonicalSourceCodes
      * @SuppressWarnings(PHPMD.LongVariable)
      */
     public function __construct(
@@ -66,7 +74,8 @@ class BulkSourceUnassign implements BulkSourceUnassignInterface
         DefaultSourceProviderInterface $defaultSourceProvider,
         GetProductIdsBySkus $getProductIdsBySkus,
         SourceIndexer $sourceIndexer,
-        LegacyIndexer $legacyIndexer
+        LegacyIndexer $legacyIndexer,
+        ?GetCanonicalSourceCodes $getCanonicalSourceCodes = null
     ) {
         $this->unassignValidator = $unassignValidator;
         $this->bulkSourceUnassign = $bulkSourceUnassign;
@@ -74,6 +83,8 @@ class BulkSourceUnassign implements BulkSourceUnassignInterface
         $this->legacyIndexer = $legacyIndexer;
         $this->defaultSourceProvider = $defaultSourceProvider;
         $this->getProductIdsBySkus = $getProductIdsBySkus;
+        $this->getCanonicalSourceCodes = $getCanonicalSourceCodes
+            ?? ObjectManager::getInstance()->get(GetCanonicalSourceCodes::class);
     }
 
     /**
@@ -94,6 +105,8 @@ class BulkSourceUnassign implements BulkSourceUnassignInterface
      */
     public function execute(array $skus, array $sourceCodes): int
     {
+        $sourceCodes = array_values(array_unique($this->getCanonicalSourceCodes->execute($sourceCodes)));
+
         $validationResult = $this->unassignValidator->validate($skus, $sourceCodes);
         if (!$validationResult->isValid()) {
             throw new ValidationException(__('Validation Failed'), null, 0, $validationResult);

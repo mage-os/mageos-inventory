@@ -10,6 +10,7 @@ namespace Magento\Inventory\Test\Integration\Model\SourceItem\Command\Handler;
 use Magento\Catalog\Test\Fixture\Product as ProductFixture;
 use Magento\Framework\Api\DataObjectHelper;
 use Magento\Framework\App\ResourceConnection;
+use Magento\Framework\Validation\ValidationException;
 use Magento\Inventory\Model\ResourceModel\Source;
 use Magento\Inventory\Model\ResourceModel\SourceItem as SourceItemResource;
 use Magento\InventoryApi\Api\Data\SourceItemInterface;
@@ -175,5 +176,20 @@ class SourceItemsSaveHandlerSourceCodeCaseTest extends TestCase
         self::assertSame((string) $sourceItemId, (string) $rows[0]['source_item_id']);
         self::assertSame('café', $rows[0][SourceItemInterface::SOURCE_CODE]);
         self::assertSame('café', $sourceItem->getSourceCode());
+    }
+
+    #[DataFixture(SourceFixture::class, ['source_code' => 'warehouse_bravo'], 'source')]
+    #[DataFixture(ProductFixture::class, [], 'product')]
+    public function testTrailingSpaceInSourceCodeIsRejected(): void
+    {
+        $sourceItem = Bootstrap::getObjectManager()->get(SourceItemInterfaceFactory::class)->create();
+        $sourceItem->setSourceCode('warehouse_bravo ');
+        $sourceItem->setSku($this->fixtures->get('product')->getSku());
+        $sourceItem->setQuantity(5);
+        $sourceItem->setStatus(SourceItemInterface::STATUS_IN_STOCK);
+
+        $this->expectException(ValidationException::class);
+        $this->expectExceptionMessage('"source_code" can not contain whitespaces.');
+        $this->sourceItemsSave->execute([$sourceItem]);
     }
 }

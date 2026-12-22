@@ -8,7 +8,9 @@ declare(strict_types=1);
 namespace Magento\InventoryCatalog\Model;
 
 use Magento\CatalogInventory\Model\Indexer\Stock as LegacyIndexer;
+use Magento\Framework\App\ObjectManager;
 use Magento\Framework\Validation\ValidationException;
+use Magento\Inventory\Model\ResourceModel\GetCanonicalSourceCodes;
 use Magento\InventoryCatalog\Model\ResourceModel\BulkInventoryTransfer as BulkInventoryTransferResource;
 use Magento\InventoryCatalog\Model\ResourceModel\SetDataToLegacyStockItem;
 use Magento\InventoryCatalog\Model\ResourceModel\SetDataToLegacyStockStatus;
@@ -20,6 +22,8 @@ use Magento\InventoryIndexer\Indexer\Source\SourceIndexer;
 
 /**
  * @inheritdoc
+ *
+ * @SuppressWarnings(PHPMD.CouplingBetweenObjects)
  */
 class BulkInventoryTransfer implements BulkInventoryTransferInterface
 {
@@ -69,6 +73,11 @@ class BulkInventoryTransfer implements BulkInventoryTransferInterface
     private $setDataToLegacyStockItem;
 
     /**
+     * @var GetCanonicalSourceCodes
+     */
+    private readonly GetCanonicalSourceCodes $getCanonicalSourceCodes;
+
+    /**
      * @param BulkInventoryTransferValidatorInterface $inventoryTransferValidator
      * @param BulkInventoryTransferResource $bulkInventoryTransfer
      * @param SourceIndexer $sourceIndexer
@@ -78,7 +87,9 @@ class BulkInventoryTransfer implements BulkInventoryTransferInterface
      * @param GetSourceItemsBySkuAndSourceCodes $getSourceItemsBySkuAndSourceCodes
      * @param SetDataToLegacyStockStatus $setDataToLegacyStockStatus
      * @param SetDataToLegacyStockItem $setDataToLegacyStockItem
+     * @param GetCanonicalSourceCodes|null $getCanonicalSourceCodes
      * @SuppressWarnings(PHPMD.LongVariable)
+     * @SuppressWarnings(PHPMD.ExcessiveParameterList)
      */
     public function __construct(
         BulkInventoryTransferValidatorInterface $inventoryTransferValidator,
@@ -89,7 +100,8 @@ class BulkInventoryTransfer implements BulkInventoryTransferInterface
         LegacyIndexer $legacyIndexer,
         GetSourceItemsBySkuAndSourceCodes $getSourceItemsBySkuAndSourceCodes,
         SetDataToLegacyStockStatus $setDataToLegacyStockStatus,
-        SetDataToLegacyStockItem $setDataToLegacyStockItem
+        SetDataToLegacyStockItem $setDataToLegacyStockItem,
+        ?GetCanonicalSourceCodes $getCanonicalSourceCodes = null
     ) {
         $this->bulkInventoryTransferValidator = $inventoryTransferValidator;
         $this->bulkInventoryTransfer = $bulkInventoryTransfer;
@@ -100,6 +112,8 @@ class BulkInventoryTransfer implements BulkInventoryTransferInterface
         $this->getSourceItemsBySkuAndSourceCodes = $getSourceItemsBySkuAndSourceCodes;
         $this->setDataToLegacyStockStatus = $setDataToLegacyStockStatus;
         $this->setDataToLegacyStockItem = $setDataToLegacyStockItem;
+        $this->getCanonicalSourceCodes = $getCanonicalSourceCodes
+            ?? ObjectManager::getInstance()->get(GetCanonicalSourceCodes::class);
     }
 
     /**
@@ -111,6 +125,10 @@ class BulkInventoryTransfer implements BulkInventoryTransferInterface
         string $destinationSource,
         bool $unassignFromOrigin
     ): bool {
+        $canonicalSourceCodes = $this->getCanonicalSourceCodes->execute([$originSource, $destinationSource]);
+        $originSource = $canonicalSourceCodes[$originSource];
+        $destinationSource = $canonicalSourceCodes[$destinationSource];
+
         $validationResult = $this->bulkInventoryTransferValidator->validate(
             $skus,
             $originSource,

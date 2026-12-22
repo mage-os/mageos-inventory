@@ -14,6 +14,7 @@ use Magento\Framework\Validation\ValidationResult;
 use Magento\Inventory\Model\IsProductAssignedToStock\CacheStorage;
 use Magento\Inventory\Model\ResourceModel\GetCanonicalSourceCodes;
 use Magento\Inventory\Model\ResourceModel\SourceItem\SaveMultiple;
+use Magento\Inventory\Model\SourceItem\CanonicalizeSourceCodes;
 use Magento\Inventory\Model\SourceItem\Command\Handler\SourceItemsSaveHandler;
 use Magento\Inventory\Model\SourceItem\Validator\SourceItemsValidator;
 use Magento\InventoryApi\Api\Data\SourceItemInterface;
@@ -22,6 +23,9 @@ use PHPUnit\Framework\TestCase;
 use Psr\Log\LoggerInterface;
 use RuntimeException;
 
+/**
+ * @SuppressWarnings(PHPMD.CouplingBetweenObjects)
+ */
 class SourceItemsSaveHandlerTest extends TestCase
 {
     /**
@@ -65,7 +69,7 @@ class SourceItemsSaveHandlerTest extends TestCase
             $this->saveMultiple,
             $this->createStub(LoggerInterface::class),
             $this->cacheStorage,
-            $this->getCanonicalSourceCodes
+            new CanonicalizeSourceCodes($this->getCanonicalSourceCodes)
         );
     }
 
@@ -100,7 +104,7 @@ class SourceItemsSaveHandlerTest extends TestCase
             $this->saveMultiple,
             $this->createStub(LoggerInterface::class),
             $this->cacheStorage,
-            $resolver
+            new CanonicalizeSourceCodes($resolver)
         );
 
         $handler->execute($items);
@@ -157,7 +161,7 @@ class SourceItemsSaveHandlerTest extends TestCase
             $saveMultiple,
             $logger,
             $this->cacheStorage,
-            $getCanonicalSourceCodes
+            new CanonicalizeSourceCodes($getCanonicalSourceCodes)
         );
 
         try {
@@ -166,6 +170,30 @@ class SourceItemsSaveHandlerTest extends TestCase
         } catch (CouldNotSaveException $exception) {
             self::assertSame($failure, $exception->getPrevious());
         }
+    }
+
+    public function testExecuteValidatesTheSubmittedSourceCode(): void
+    {
+        $sourceItem = $this->createMock(SourceItemInterface::class);
+        $sourceItem->method('getSourceCode')->willReturn('warehouse_bravo ');
+        $sourceItem->expects(self::never())->method('setSourceCode');
+        $this->getCanonicalSourceCodes->method('execute')
+            ->willReturn(['warehouse_bravo ' => 'warehouse_bravo']);
+        $validationResult = $this->createStub(ValidationResult::class);
+        $validationResult->method('isValid')->willReturn(false);
+        $validationResult->method('getErrors')->willReturn([new Phrase('Whitespace')]);
+        $validator = $this->createStub(SourceItemsValidator::class);
+        $validator->method('validate')->willReturn($validationResult);
+        $handler = new SourceItemsSaveHandler(
+            $validator,
+            $this->saveMultiple,
+            $this->createStub(LoggerInterface::class),
+            $this->cacheStorage,
+            new CanonicalizeSourceCodes($this->getCanonicalSourceCodes)
+        );
+
+        $this->expectException(ValidationException::class);
+        $handler->execute([$sourceItem]);
     }
 
     public function testExecutePreservesValidationException(): void
@@ -183,7 +211,7 @@ class SourceItemsSaveHandlerTest extends TestCase
             $saveMultiple,
             $logger,
             $this->cacheStorage,
-            $this->getCanonicalSourceCodes
+            new CanonicalizeSourceCodes($this->getCanonicalSourceCodes)
         );
 
         $this->expectExceptionObject($failure);
@@ -205,7 +233,7 @@ class SourceItemsSaveHandlerTest extends TestCase
             $saveMultiple,
             $logger,
             $this->cacheStorage,
-            $this->getCanonicalSourceCodes
+            new CanonicalizeSourceCodes($this->getCanonicalSourceCodes)
         );
 
         $this->expectExceptionObject($failure);
