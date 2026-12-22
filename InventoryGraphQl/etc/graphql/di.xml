@@ -20,12 +20,6 @@
             </argument>
         </arguments>
     </type>
-    <type name="Magento\ConfigurableProduct\Model\ResourceModel\Attribute\OptionSelectBuilderInterface">
-        <plugin name="Magento_ConfigurableProduct_Plugin_Model_ResourceModel_Attribute_InStockOptionSelectBuilder_GraphQl"
-                type="Magento\InventoryConfigurableProduct\Plugin\Model\ResourceModel\Attribute\IsSalableOptionSelectBuilder"/>
-        <plugin name="Magento_ConfigurableProduct_Plugin_Model_ResourceModel_Attribute_EnabledOptionSelectBuilder_GraphQl"
-                type="Magento\InventoryConfigurableProduct\Plugin\Model\ResourceModel\Attribute\IsEnabledOptionSelectBuilder"/>
-    </type>
     <preference for="Magento\InventorySalesApi\Api\IsProductSalableInterface"
                 type="Magento\InventoryIndexer\Model\IsProductSalable"/>
     <preference for="Magento\InventorySalesApi\Model\GetStockItemDataInterface"

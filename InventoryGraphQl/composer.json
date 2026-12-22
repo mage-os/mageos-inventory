@@ -11,15 +11,12 @@
         "magento/module-inventory-sales-api": "*",
         "magento/module-bundle": "*",
         "magento/module-inventory-indexer": "*",
+        "magento/module-inventory-reservations": "*",
         "magento/module-inventory-reservations-api": "*",
         "magento/module-inventory-sales": "*"
     },
     "suggest": {
-        "magento/module-configurable-product": "*",
-        "magento/module-configurable-product-graph-ql": "*",
-        "magento/module-inventory-api": "*",
-        "magento/module-inventory-configurable-product": "*",
-        "magento/module-inventory-reservations": "*"
+        "magento/module-inventory-api": "*"
     },
     "license": [
         "OSL-3.0",
