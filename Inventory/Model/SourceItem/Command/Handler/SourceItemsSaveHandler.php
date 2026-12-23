@@ -8,11 +8,13 @@ declare(strict_types=1);
 namespace Magento\Inventory\Model\SourceItem\Command\Handler;
 
 use Exception;
+use Magento\Framework\App\ObjectManager;
 use Magento\Framework\Exception\CouldNotSaveException;
 use Magento\Framework\Exception\InputException;
 use Magento\Framework\Validation\ValidationException;
 use Magento\Inventory\Model\IsProductAssignedToStock\CacheStorage;
 use Magento\Inventory\Model\ResourceModel\SourceItem\SaveMultiple;
+use Magento\Inventory\Model\SourceItem\CanonicalizeSourceCodes;
 use Magento\Inventory\Model\SourceItem\Validator\SourceItemsValidator;
 use Magento\InventoryApi\Api\Data\SourceItemInterface;
 use Psr\Log\LoggerInterface;
@@ -23,17 +25,28 @@ use Psr\Log\LoggerInterface;
 class SourceItemsSaveHandler
 {
     /**
+     * Resolve source codes to their stored spelling.
+     *
+     * @var CanonicalizeSourceCodes
+     */
+    private readonly CanonicalizeSourceCodes $canonicalizeSourceCodes;
+
+    /**
      * @param SourceItemsValidator $sourceItemsValidator
      * @param SaveMultiple $saveMultiple
      * @param LoggerInterface $logger
      * @param CacheStorage $isProductAssignedToStockCacheStorage
+     * @param CanonicalizeSourceCodes|null $canonicalizeSourceCodes
      */
     public function __construct(
         private readonly SourceItemsValidator $sourceItemsValidator,
         private readonly SaveMultiple $saveMultiple,
         private readonly LoggerInterface $logger,
-        private readonly CacheStorage $isProductAssignedToStockCacheStorage
+        private readonly CacheStorage $isProductAssignedToStockCacheStorage,
+        ?CanonicalizeSourceCodes $canonicalizeSourceCodes = null
     ) {
+        $this->canonicalizeSourceCodes = $canonicalizeSourceCodes
+            ?? ObjectManager::getInstance()->get(CanonicalizeSourceCodes::class);
     }
 
     /**
@@ -58,6 +71,7 @@ class SourceItemsSaveHandler
         }
 
         try {
+            $this->canonicalizeSourceCodes->execute($sourceItems);
             $this->saveMultiple->execute($sourceItems);
             foreach ($sourceItems as $sourceItem) {
                 $this->isProductAssignedToStockCacheStorage->delete((string) $sourceItem->getSku());

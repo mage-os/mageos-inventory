@@ -8,8 +8,10 @@ declare(strict_types=1);
 namespace Magento\InventoryCatalog\Model;
 
 use Magento\CatalogInventory\Model\Indexer\Stock as LegacyIndexer;
+use Magento\Framework\App\ObjectManager;
 use Magento\Framework\Exception\NoSuchEntityException;
 use Magento\Framework\Validation\ValidationException;
+use Magento\Inventory\Model\ResourceModel\GetCanonicalSourceCodes;
 use Magento\InventoryCatalog\Model\ResourceModel\TransferInventoryPartially;
 use Magento\InventoryCatalogApi\Api\BulkPartialInventoryTransferInterface;
 use Magento\InventoryCatalogApi\Api\Data\PartialInventoryTransferItemInterface;
@@ -51,12 +53,18 @@ class BulkPartialInventoryTransfer implements BulkPartialInventoryTransferInterf
     private $legacyIndexer;
 
     /**
+     * @var GetCanonicalSourceCodes
+     */
+    private readonly GetCanonicalSourceCodes $getCanonicalSourceCodes;
+
+    /**
      * @param PartialInventoryTransferValidatorInterface $partialInventoryTransferValidator
      * @param TransferInventoryPartially $transferInventoryPartiallyCommand
      * @param GetProductIdsBySkusInterface $getProductIdsBySkus
      * @param DefaultSourceProviderInterface $defaultSourceProvider
      * @param SourceIndexer $sourceIndexer
      * @param LegacyIndexer $legacyIndexer
+     * @param GetCanonicalSourceCodes|null $getCanonicalSourceCodes
      */
     public function __construct(
         PartialInventoryTransferValidatorInterface $partialInventoryTransferValidator,
@@ -64,7 +72,8 @@ class BulkPartialInventoryTransfer implements BulkPartialInventoryTransferInterf
         GetProductIdsBySkusInterface $getProductIdsBySkus,
         DefaultSourceProviderInterface $defaultSourceProvider,
         SourceIndexer $sourceIndexer,
-        LegacyIndexer $legacyIndexer
+        LegacyIndexer $legacyIndexer,
+        ?GetCanonicalSourceCodes $getCanonicalSourceCodes = null
     ) {
         $this->transferValidator = $partialInventoryTransferValidator;
         $this->transferCommand = $transferInventoryPartiallyCommand;
@@ -72,6 +81,8 @@ class BulkPartialInventoryTransfer implements BulkPartialInventoryTransferInterf
         $this->defaultSourceProvider = $defaultSourceProvider;
         $this->sourceIndexer = $sourceIndexer;
         $this->legacyIndexer = $legacyIndexer;
+        $this->getCanonicalSourceCodes = $getCanonicalSourceCodes
+            ?? ObjectManager::getInstance()->get(GetCanonicalSourceCodes::class);
     }
 
     /**
@@ -86,6 +97,10 @@ class BulkPartialInventoryTransfer implements BulkPartialInventoryTransferInterf
      */
     public function execute(string $originSourceCode, string $destinationSourceCode, array $items): void
     {
+        $canonicalSourceCodes = $this->getCanonicalSourceCodes->execute([$originSourceCode, $destinationSourceCode]);
+        $originSourceCode = $canonicalSourceCodes[$originSourceCode];
+        $destinationSourceCode = $canonicalSourceCodes[$destinationSourceCode];
+
         $validationResult = $this->transferValidator->validate($originSourceCode, $destinationSourceCode, $items);
         if (!$validationResult->isValid()) {
             throw new ValidationException(__("Transfer validation failed"), null, 0, $validationResult);

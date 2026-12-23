@@ -67,14 +67,14 @@ class GetQuantityInformationPerSourceBySkus
         $sources = $this->getSources($sourceItems);
 
         foreach ($sourceItems as $sourceItem) {
-            $source = $sources[$sourceItem->getSourceCode()] ?? null;
+            $source = $sources[mb_strtolower($sourceItem->getSourceCode())] ?? null;
             if (!$source) {
                 throw new NoSuchEntityException(
                     __('Source with code "%value" does not exist.', ['value' => $sourceItem->getSourceCode()])
                 );
             }
             $sourceItemsInformation[$sourceItem->getSku()][] = [
-                SourceItemInterface::SOURCE_CODE => $sourceItem->getSourceCode(),
+                SourceItemInterface::SOURCE_CODE => $source->getSourceCode(),
                 SourceItemInterface::QUANTITY => $sourceItem->getQuantity(),
                 'source_name' => $source->getName(),
                 SourceItemInterface::STATUS => $sourceItem->getStatus(),
@@ -85,7 +85,10 @@ class GetQuantityInformationPerSourceBySkus
     }
 
     /**
-     * Returns sources by source items.
+     * Returns sources by source items, keyed by lowercased source code.
+     *
+     * The database compares source codes case-insensitively, so a source item may reference a source with a code
+     * that differs from the stored one by case.
      *
      * @param SourceItemInterface[] $sourceItems
      * @return SourceInterface[]
@@ -101,7 +104,7 @@ class GetQuantityInformationPerSourceBySkus
         $searchCriteria = $searchCriteriaBuilder->addFilter(SourceInterface::SOURCE_CODE, $sourceCodes, 'in')->create();
         $sources = [];
         foreach ($this->sourceRepository->getList($searchCriteria)->getItems() as $source) {
-            $sources[$source->getSourceCode()] = $source;
+            $sources[mb_strtolower($source->getSourceCode())] = $source;
         }
         return $sources;
     }
