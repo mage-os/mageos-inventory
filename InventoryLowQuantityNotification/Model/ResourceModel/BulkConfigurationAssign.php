@@ -7,8 +7,10 @@ declare(strict_types=1);
 
 namespace Magento\InventoryLowQuantityNotification\Model\ResourceModel;
 
+use Magento\Framework\App\ObjectManager;
 use Magento\Framework\App\ResourceConnection;
 use Magento\Framework\DB\Adapter\DuplicateException;
+use Magento\Inventory\Model\ResourceModel\GetCanonicalSourceCodes;
 use Magento\InventoryCatalogApi\Model\GetProductTypesBySkusInterface;
 use Magento\InventoryConfigurationApi\Model\IsSourceItemManagementAllowedForProductTypeInterface;
 use Magento\InventoryLowQuantityNotification\Model\SourceItemConfiguration;
@@ -34,19 +36,28 @@ class BulkConfigurationAssign
     private $getProductTypesBySkus;
 
     /**
+     * @var GetCanonicalSourceCodes
+     */
+    private readonly GetCanonicalSourceCodes $getCanonicalSourceCodes;
+
+    /**
      * @param ResourceConnection $resourceConnection
      * @param GetProductTypesBySkusInterface $getProductTypesBySkus
      * @param IsSourceItemManagementAllowedForProductTypeInterface $isSourceItemManagementAllowedForProductType
+     * @param GetCanonicalSourceCodes|null $getCanonicalSourceCodes
      * @SuppressWarnings(PHPMD.LongVariable)
      */
     public function __construct(
         ResourceConnection $resourceConnection,
         GetProductTypesBySkusInterface $getProductTypesBySkus,
-        IsSourceItemManagementAllowedForProductTypeInterface $isSourceItemManagementAllowedForProductType
+        IsSourceItemManagementAllowedForProductTypeInterface $isSourceItemManagementAllowedForProductType,
+        ?GetCanonicalSourceCodes $getCanonicalSourceCodes = null
     ) {
         $this->resourceConnection = $resourceConnection;
         $this->isSourceItemManagementAllowedForProductType = $isSourceItemManagementAllowedForProductType;
         $this->getProductTypesBySkus = $getProductTypesBySkus;
+        $this->getCanonicalSourceCodes = $getCanonicalSourceCodes
+            ?? ObjectManager::getInstance()->get(GetCanonicalSourceCodes::class);
     }
 
     /**
@@ -62,6 +73,7 @@ class BulkConfigurationAssign
         $tableName = $this->resourceConnection->getTableName('inventory_low_stock_notification_configuration');
         $connection = $this->resourceConnection->getConnection();
 
+        $sources = array_unique($this->getCanonicalSourceCodes->execute($sources));
         $types = $this->getProductTypesBySkus->execute($skus);
 
         foreach ($types as $sku => $type) {
