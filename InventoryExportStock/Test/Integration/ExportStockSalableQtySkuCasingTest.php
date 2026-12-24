@@ -8,6 +8,7 @@ declare(strict_types=1);
 namespace Magento\InventoryExportStock\Test\Integration;
 
 use Magento\Catalog\Api\Data\ProductInterface;
+use Magento\Catalog\Api\ProductRepositoryInterface;
 use Magento\Catalog\Test\Fixture\Product as ProductFixture;
 use Magento\Framework\Api\SearchCriteriaBuilder;
 use Magento\Framework\App\ResourceConnection;
@@ -107,6 +108,22 @@ class ExportStockSalableQtySkuCasingTest extends TestCase
         $this->assertExportedStock();
     }
 
+    #[ConfigFixture(SourceReservationsConfig::XML_PATH_SOURCE_RESERVATIONS_ENABLED, 0)]
+    public function testExportMatchesSkuRenamedToAccentedSpelling(): void
+    {
+        $this->insertReservation('CaseSku-2', -15);
+
+        $this->assertExportedStockAfterSkuRename();
+    }
+
+    #[ConfigFixture(SourceReservationsConfig::XML_PATH_SOURCE_RESERVATIONS_ENABLED, 1)]
+    public function testExportMatchesSkuRenamedToAccentedSpellingWithSourceReservations(): void
+    {
+        $this->insertReservation('CaseSku-2', -15, $this->fixtures->get('source')->getSourceCode());
+
+        $this->assertExportedStockAfterSkuRename();
+    }
+
     public function testRequestedQtyCheckMatchesSkusCaseInsensitively(): void
     {
         $this->insertReservation('casesku-2', -15);
@@ -127,10 +144,25 @@ class ExportStockSalableQtySkuCasingTest extends TestCase
         $this->assertSame(['CaseSku-1' => true, 'CaseSku-2' => false], $salable);
     }
 
-    private function assertExportedStock(): void
+    private function assertExportedStockAfterSkuRename(): void
+    {
+        $productRepository = $this->objectManager->get(ProductRepositoryInterface::class);
+        $product = $productRepository->get('CaseSku-2', true, 0, true);
+        try {
+            $product->setSku('CáseSku-2');
+            $productRepository->save($product);
+
+            $this->assertExportedStock('CáseSku-2');
+        } finally {
+            $product->setSku('CaseSku-2');
+            $productRepository->save($product);
+        }
+    }
+
+    private function assertExportedStock(string $secondSku = 'CaseSku-2'): void
     {
         $searchCriteria = $this->objectManager->get(SearchCriteriaBuilder::class)
-            ->addFilter(ProductInterface::SKU, ['CaseSku-1', 'CaseSku-2'], 'in')
+            ->addFilter(ProductInterface::SKU, ['CaseSku-1', $secondSku], 'in')
             ->create();
         $items = $this->objectManager->get(ExportStockSalableQtyInterface::class)
             ->execute(SalesChannelInterface::TYPE_WEBSITE, 'base', $searchCriteria)
@@ -142,7 +174,7 @@ class ExportStockSalableQtySkuCasingTest extends TestCase
         }
         ksort($exported);
         $this->assertSame(
-            ['CaseSku-1' => [40.0, true], 'CaseSku-2' => [25.0, true]],
+            ['CaseSku-1' => [40.0, true], $secondSku => [25.0, true]],
             $exported
         );
     }

@@ -25,6 +25,38 @@ class AreProductsAssignedToStock implements AreProductsAssignedToStockInterface
      */
     public function execute(array $skus, int $stockId): array
     {
+        $assigned = $this->loadAssigned($skus, $stockId);
+        $unmatched = $assigned;
+        $result = [];
+        $unresolved = [];
+        foreach ($skus as $sku) {
+            $key = mb_strtolower((string) $sku);
+            $result[$sku] = $assigned[$key] ?? false;
+            if (!isset($assigned[$key])) {
+                $unresolved[$sku] = (string) $sku;
+            }
+            unset($unmatched[$key]);
+        }
+        // SKU collation can equate spellings that PHP lowercase comparison cannot match.
+        if ($unmatched) {
+            foreach ($unresolved as $sku) {
+                $rows = $this->loadAssigned([$sku], $stockId);
+                $result[$sku] = $rows ? reset($rows) : false;
+            }
+        }
+        return $result;
+    }
+
+    /**
+     * Load assignment flags keyed by lowercase SKU.
+     *
+     * @param string[]|int[] $skus
+     * @param int $stockId
+     * @return array<string|int, bool>
+     */
+    private function loadAssigned(array $skus, int $stockId): array
+    {
+        $skus = array_map('strval', $skus);
         $connection = $this->resourceConnection->getConnection();
         $select = $connection->select()->from(
             ['issl' => $this->resourceConnection->getTableName(StockSourceLink::TABLE_NAME_STOCK_SOURCE_LINK)],
@@ -53,11 +85,6 @@ class AreProductsAssignedToStock implements AreProductsAssignedToStockInterface
             $assigned[mb_strtolower((string) $item['sku'])] = $item['count'] > 0;
         }
 
-        // The database matches SKUs case-insensitively, so rows are mapped back to the requested SKUs.
-        $result = [];
-        foreach ($skus as $sku) {
-            $result[$sku] = $assigned[mb_strtolower((string) $sku)] ?? false;
-        }
-        return $result;
+        return $assigned;
     }
 }

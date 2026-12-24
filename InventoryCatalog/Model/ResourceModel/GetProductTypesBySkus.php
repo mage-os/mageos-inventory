@@ -44,12 +44,13 @@ class GetProductTypesBySkus implements GetProductTypesBySkusInterface
                 [ProductInterface::SKU, ProductInterface::TYPE_ID]
             )->where(
                 ProductInterface::SKU . ' IN (?)',
-                $skus
+                array_map('strval', $skus)
             );
 
+        $requestedSkus = array_flip(array_map('strtolower', $skus));
         $result = [];
         foreach ($connection->fetchPairs($select) as $sku => $productType) {
-            $result[$this->getResultKey((string)$sku, $skus)] = (string)$productType;
+            $result[$this->getResultKey((string)$sku, $requestedSkus)] = (string)$productType;
         }
 
         return $result;
@@ -61,11 +62,11 @@ class GetProductTypesBySkus implements GetProductTypesBySkusInterface
      * with original cased sku to be passed back in result array
      *
      * @param string $sku
-     * @param array $productSkuList
+     * @param array $requestedSkus
      * @return string
      */
-    private function getResultKey(string $sku, array $productSkuList): string
+    private function getResultKey(string $sku, array $requestedSkus): string
     {
-        return in_array(strtolower($sku), array_map('strtolower', $productSkuList)) ? $sku : '';
+        return isset($requestedSkus[strtolower($sku)]) ? $sku : '';
     }
 }
