@@ -14,6 +14,7 @@ use Magento\InventoryIndexer\Indexer\SourceItem\SkuListInStockFactory;
 use Magento\InventoryIndexer\Indexer\Stock\GetAllStockIds;
 use Magento\InventoryIndexer\Indexer\Stock\IndexDataFiller;
 use Magento\InventoryIndexer\Indexer\Stock\Strategy\Sync;
+use Magento\InventoryIndexer\Model\ProcessSalabilityChanges;
 use Magento\InventoryMultiDimensionalIndexerApi\Model\IndexName;
 use Magento\InventoryMultiDimensionalIndexerApi\Model\IndexNameBuilder;
 use Magento\InventoryMultiDimensionalIndexerApi\Model\IndexStructureInterface;
@@ -65,6 +66,13 @@ class SyncTest extends TestCase
         $skuListInStockFactory = $this->createMock(SkuListInStockFactory::class);
         $skuListInStockFactory->method('create')->willReturn($this->createMock(SkuListInStock::class));
 
+        $processSalabilityChanges = $this->createMock(ProcessSalabilityChanges::class);
+        $processSalabilityChanges->method('execute')
+            ->willReturnCallback(function (array $stockIds, callable $reindex) {
+                self::assertNotEmpty($stockIds);
+                $reindex();
+            });
+
         $this->strategy = new Sync(
             $this->createMock(GetAllStockIds::class),
             $this->indexStructure,
@@ -73,7 +81,8 @@ class SyncTest extends TestCase
             $defaultStockProvider,
             $skuListInStockFactory,
             $this->createMock(IndexDataFiller::class),
-            $this->processManager
+            $this->processManager,
+            $processSalabilityChanges
         );
     }
 
