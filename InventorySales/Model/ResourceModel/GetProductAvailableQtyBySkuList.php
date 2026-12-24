@@ -26,6 +26,38 @@ class GetProductAvailableQtyBySkuList implements GetProductAvailableQtyBySkuList
      */
     public function execute(array $skus, int $stockId): array
     {
+        $quantities = $this->loadQuantities($skus, $stockId);
+        $unmatched = $quantities;
+        $result = [];
+        $unresolved = [];
+        foreach ($skus as $sku) {
+            $key = mb_strtolower((string) $sku);
+            $result[$sku] = $quantities[$key] ?? null;
+            if (!isset($quantities[$key])) {
+                $unresolved[$sku] = (string) $sku;
+            }
+            unset($unmatched[$key]);
+        }
+        // SKU collation can equate spellings that PHP lowercase comparison cannot match.
+        if ($unmatched) {
+            foreach ($unresolved as $sku) {
+                $rows = $this->loadQuantities([$sku], $stockId);
+                $result[$sku] = $rows ? reset($rows) : null;
+            }
+        }
+        return $result;
+    }
+
+    /**
+     * Load available quantities keyed by lowercase SKU.
+     *
+     * @param string[]|int[] $skus
+     * @param int $stockId
+     * @return array<string|int, float>
+     */
+    private function loadQuantities(array $skus, int $stockId): array
+    {
+        $skus = array_map('strval', $skus);
         $connection = $this->resourceConnection->getConnection();
         $select = $connection->select()->from(
             ['issl' => $this->resourceConnection->getTableName('inventory_source_stock_link')],
@@ -59,12 +91,13 @@ class GetProductAvailableQtyBySkuList implements GetProductAvailableQtyBySkuList
                 'quantity' => new \Zend_Db_Expr(sprintf('SUM(isi.%s)', SourceItemInterface::QUANTITY)),
             ]
         );
-        $result = array_fill_keys($skus, null);
+        $quantities = [];
         foreach ($connection->fetchAll($select) as $item) {
             if ($item['count'] > 0) {
-                $result[$item['sku']] = (float) $item['quantity'];
+                $quantities[mb_strtolower((string) $item['sku'])] = (float) $item['quantity'];
             }
         }
-        return $result;
+
+        return $quantities;
     }
 }
