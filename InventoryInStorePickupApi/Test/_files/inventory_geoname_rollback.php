@@ -14,4 +14,4 @@ $resource = Bootstrap::getObjectManager()->get(ResourceConnection::class);
 $connection = $resource->getConnection();
 $tableName = $resource->getTableName('inventory_geoname');
 
-$connection->delete($tableName, 'country_code in ("DE", "IT", "FR", "US")');
+$connection->delete($tableName, ['country_code IN (?)' => ['DE', 'IT', 'FR', 'US']]);
