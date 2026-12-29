@@ -137,18 +137,27 @@ class GetStockItemsData implements GetStockItemsDataInterface
      */
     private function normalizeResults(array $originalSkus, array $results): array
     {
-        $normalizedResults = [];
+        $requestedAsciiKeys = array_fill_keys(array_map('strtolower', $originalSkus), true);
+        $asciiResults = [];
+        $unclaimedResults = [];
         foreach ($results as $sku => $result) {
-            $normalizedResults[$this->normalizeSku((string) $sku)] = $result;
+            $asciiKey = strtolower((string) $sku);
+            $asciiResults[$asciiKey] = $result;
+            if (!isset($requestedAsciiKeys[$asciiKey])) {
+                $unclaimedResults[$this->normalizeSku((string) $sku)] = $result;
+            }
         }
-        
+
         $finalResults = [];
         foreach (array_unique($originalSkus) as $sku) {
+            $asciiKey = strtolower((string) $sku);
             $normalizedSku = $this->normalizeSku((string) $sku);
             if (isset($results[$sku])) {
                 $finalResults[$sku] = $results[$sku];
-            } elseif (isset($normalizedResults[$normalizedSku])) {
-                $finalResults[$sku] = $normalizedResults[$normalizedSku];
+            } elseif (isset($asciiResults[$asciiKey])) {
+                $finalResults[$sku] = $asciiResults[$asciiKey];
+            } elseif (isset($unclaimedResults[$normalizedSku])) {
+                $finalResults[$sku] = $unclaimedResults[$normalizedSku];
             }
         }
         return $finalResults;
