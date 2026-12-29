@@ -30,14 +30,14 @@ class AreProductsAssignedToStock implements AreProductsAssignedToStockInterface
         $result = [];
         $unresolved = [];
         foreach ($skus as $sku) {
-            $key = mb_strtolower((string) $sku);
+            $key = strtolower((string) $sku);
             $result[$sku] = $assigned[$key] ?? false;
             if (!isset($assigned[$key])) {
                 $unresolved[$sku] = (string) $sku;
             }
             unset($unmatched[$key]);
         }
-        // SKU collation can equate spellings that PHP lowercase comparison cannot match.
+        // SKU collation can equate spellings that ASCII lowercase comparison cannot match.
         if ($unmatched) {
             foreach ($unresolved as $sku) {
                 $rows = $this->loadAssigned([$sku], $stockId);
@@ -48,7 +48,7 @@ class AreProductsAssignedToStock implements AreProductsAssignedToStockInterface
     }
 
     /**
-     * Load assignment flags keyed by lowercase SKU.
+     * Load assignment flags keyed by ASCII lowercase SKU.
      *
      * @param string[]|int[] $skus
      * @param int $stockId
@@ -82,7 +82,7 @@ class AreProductsAssignedToStock implements AreProductsAssignedToStockInterface
 
         $assigned = [];
         foreach ($connection->fetchAll($select) as $item) {
-            $assigned[mb_strtolower((string) $item['sku'])] = $item['count'] > 0;
+            $assigned[strtolower((string) $item['sku'])] = $item['count'] > 0;
         }
 
         return $assigned;

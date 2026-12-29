@@ -40,14 +40,14 @@ class GetReservationsQuantityBySkuList implements GetReservationsQuantityBySkuLi
         $result = [];
         $unresolved = [];
         foreach ($skus as $sku) {
-            $key = mb_strtolower((string) $sku);
+            $key = strtolower((string) $sku);
             $result[$sku] = $quantities[$key] ?? 0.0;
             if (!isset($quantities[$key])) {
                 $unresolved[$sku] = (string) $sku;
             }
             unset($unmatched[$key]);
         }
-        // SKU collation can equate spellings that PHP lowercase comparison cannot match.
+        // SKU collation can equate spellings that ASCII lowercase comparison cannot match.
         if ($unmatched) {
             foreach ($unresolved as $sku) {
                 $rows = $this->loadQuantities([$sku], $stockId);
@@ -58,7 +58,7 @@ class GetReservationsQuantityBySkuList implements GetReservationsQuantityBySkuLi
     }
 
     /**
-     * Load reservation quantities keyed by lowercase SKU.
+     * Load reservation quantities keyed by ASCII lowercase SKU.
      *
      * @param string[]|int[] $skus
      * @param int $stockId
@@ -84,7 +84,7 @@ class GetReservationsQuantityBySkuList implements GetReservationsQuantityBySkuLi
 
         $quantities = [];
         foreach ($connection->fetchPairs($select) as $sku => $quantity) {
-            $quantities[mb_strtolower((string) $sku)] = (float) $quantity;
+            $quantities[strtolower((string) $sku)] = (float) $quantity;
         }
 
         return $quantities;

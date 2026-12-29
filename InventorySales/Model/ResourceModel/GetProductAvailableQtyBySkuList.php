@@ -31,14 +31,14 @@ class GetProductAvailableQtyBySkuList implements GetProductAvailableQtyBySkuList
         $result = [];
         $unresolved = [];
         foreach ($skus as $sku) {
-            $key = mb_strtolower((string) $sku);
+            $key = strtolower((string) $sku);
             $result[$sku] = $quantities[$key] ?? null;
             if (!isset($quantities[$key])) {
                 $unresolved[$sku] = (string) $sku;
             }
             unset($unmatched[$key]);
         }
-        // SKU collation can equate spellings that PHP lowercase comparison cannot match.
+        // SKU collation can equate spellings that ASCII lowercase comparison cannot match.
         if ($unmatched) {
             foreach ($unresolved as $sku) {
                 $rows = $this->loadQuantities([$sku], $stockId);
@@ -49,7 +49,7 @@ class GetProductAvailableQtyBySkuList implements GetProductAvailableQtyBySkuList
     }
 
     /**
-     * Load available quantities keyed by lowercase SKU.
+     * Load available quantities keyed by ASCII lowercase SKU.
      *
      * @param string[]|int[] $skus
      * @param int $stockId
@@ -94,7 +94,7 @@ class GetProductAvailableQtyBySkuList implements GetProductAvailableQtyBySkuList
         $quantities = [];
         foreach ($connection->fetchAll($select) as $item) {
             if ($item['count'] > 0) {
-                $quantities[mb_strtolower((string) $item['sku'])] = (float) $item['quantity'];
+                $quantities[strtolower((string) $item['sku'])] = (float) $item['quantity'];
             }
         }
 

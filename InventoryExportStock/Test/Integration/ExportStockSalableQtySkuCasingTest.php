@@ -13,6 +13,7 @@ use Magento\Catalog\Test\Fixture\Product as ProductFixture;
 use Magento\Framework\Api\SearchCriteriaBuilder;
 use Magento\Framework\App\ResourceConnection;
 use Magento\Framework\ObjectManagerInterface;
+use Magento\InventoryApi\Model\AreProductsAssignedToStockInterface;
 use Magento\InventoryApi\Test\Fixture\Source as SourceFixture;
 use Magento\InventoryApi\Test\Fixture\SourceItems as SourceItemsFixture;
 use Magento\InventoryApi\Test\Fixture\Stock as StockFixture;
@@ -52,11 +53,15 @@ use PHPUnit\Framework\TestCase;
     DataFixture(StockSalesChannelsFixture::class, ['stock_id' => '$stock.stock_id$', 'sales_channels' => ['base']]),
     DataFixture(ProductFixture::class, ['sku' => 'CaseSku-1']),
     DataFixture(ProductFixture::class, ['sku' => 'CaseSku-2']),
+    DataFixture(ProductFixture::class, ['sku' => 'Maß-52']),
+    DataFixture(ProductFixture::class, ['sku' => 'Maẞ-52']),
     DataFixture(
         SourceItemsFixture::class,
         [
             ['sku' => 'casesku-1', 'source_code' => '$source.source_code$', 'quantity' => 40],
             ['sku' => 'CaseSku-2', 'source_code' => '$source.source_code$', 'quantity' => 40],
+            ['sku' => 'Maß-52', 'source_code' => '$source.source_code$', 'quantity' => 40],
+            ['sku' => 'Maẞ-52', 'source_code' => '$source.source_code$', 'quantity' => 90],
         ]
     ),
 ]
@@ -144,6 +149,64 @@ class ExportStockSalableQtySkuCasingTest extends TestCase
         $this->assertSame(['CaseSku-1' => true, 'CaseSku-2' => false], $salable);
     }
 
+    #[ConfigFixture(SourceReservationsConfig::XML_PATH_SOURCE_RESERVATIONS_ENABLED, 0)]
+    public function testExportKeepsDistinctSqlSkuGroups(): void
+    {
+        $this->assertExportedDistinctSqlSkuGroups();
+    }
+
+    #[ConfigFixture(SourceReservationsConfig::XML_PATH_SOURCE_RESERVATIONS_ENABLED, 1)]
+    public function testExportKeepsDistinctSqlSkuGroupsWithSourceReservations(): void
+    {
+        $this->assertExportedDistinctSqlSkuGroups($this->fixtures->get('source')->getSourceCode());
+    }
+
+    #[ConfigFixture(SourceReservationsConfig::XML_PATH_SOURCE_RESERVATIONS_ENABLED, 0)]
+    public function testRequestedQtyCheckKeepsDistinctSqlSkuGroups(): void
+    {
+        $this->insertReservation('Maß-52', -15);
+        $this->insertReservation('Maẞ-52', -4);
+        $requestFactory = $this->objectManager->get(IsProductSalableForRequestedQtyRequestInterfaceFactory::class);
+
+        $results = $this->objectManager->get(AreProductsSalableForRequestedQtyInterface::class)->execute(
+            [
+                $requestFactory->create(['sku' => 'Maß-52', 'qty' => 26.0]),
+                $requestFactory->create(['sku' => 'Maß-52', 'qty' => 25.0]),
+                $requestFactory->create(['sku' => 'Maẞ-52', 'qty' => 86.0]),
+            ],
+            $this->getStockId()
+        );
+
+        $salable = [];
+        foreach ($results as $result) {
+            $salable[] = [$result->getSku(), $result->isSalable()];
+        }
+        $this->assertSame([['Maß-52', false], ['Maß-52', true], ['Maẞ-52', true]], $salable);
+    }
+
+    public function testAssignmentKeepsDistinctSqlSkuGroups(): void
+    {
+        $resource = $this->objectManager->get(ResourceConnection::class);
+        $resource->getConnection()->delete(
+            $resource->getTableName('inventory_source_item'),
+            ['sku = ?' => 'Maẞ-52', 'source_code = ?' => $this->fixtures->get('source')->getSourceCode()]
+        );
+
+        $assigned = $this->objectManager->get(AreProductsAssignedToStockInterface::class)->execute(
+            ['Maß-52', 'Maẞ-52'],
+            $this->getStockId()
+        );
+
+        $this->assertSame(['Maß-52' => true, 'Maẞ-52' => false], $assigned);
+    }
+
+    private function assertExportedDistinctSqlSkuGroups(?string $sourceCode = null): void
+    {
+        $this->insertReservation('Maß-52', -15, $sourceCode);
+        $this->insertReservation('Maẞ-52', -4, $sourceCode);
+        $this->assertExportedQuantities(['Maß-52' => [25.0, true], 'Maẞ-52' => [86.0, true]]);
+    }
+
     private function assertExportedStockAfterSkuRename(): void
     {
         $productRepository = $this->objectManager->get(ProductRepositoryInterface::class);
@@ -161,8 +224,13 @@ class ExportStockSalableQtySkuCasingTest extends TestCase
 
     private function assertExportedStock(string $secondSku = 'CaseSku-2'): void
     {
+        $this->assertExportedQuantities(['CaseSku-1' => [40.0, true], $secondSku => [25.0, true]]);
+    }
+
+    private function assertExportedQuantities(array $expected): void
+    {
         $searchCriteria = $this->objectManager->get(SearchCriteriaBuilder::class)
-            ->addFilter(ProductInterface::SKU, ['CaseSku-1', $secondSku], 'in')
+            ->addFilter(ProductInterface::SKU, array_keys($expected), 'in')
             ->create();
         $items = $this->objectManager->get(ExportStockSalableQtyInterface::class)
             ->execute(SalesChannelInterface::TYPE_WEBSITE, 'base', $searchCriteria)
@@ -173,10 +241,8 @@ class ExportStockSalableQtySkuCasingTest extends TestCase
             $exported[$item['sku']] = [$item['qty'], $item['is_salable']];
         }
         ksort($exported);
-        $this->assertSame(
-            ['CaseSku-1' => [40.0, true], $secondSku => [25.0, true]],
-            $exported
-        );
+        ksort($expected);
+        $this->assertSame($expected, $exported);
     }
 
     private function insertReservation(string $sku, float $quantity, ?string $sourceCode = null): void
