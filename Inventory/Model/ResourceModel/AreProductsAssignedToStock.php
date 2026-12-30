@@ -7,17 +7,28 @@ declare(strict_types=1);
 
 namespace Magento\Inventory\Model\ResourceModel;
 
-use Magento\InventoryApi\Model\AreProductsAssignedToStockInterface;
+use Magento\Framework\App\ObjectManager;
 use Magento\Framework\App\ResourceConnection;
+use Magento\Framework\DB\Select;
+use Magento\InventoryApi\Model\AreProductsAssignedToStockInterface;
 
 class AreProductsAssignedToStock implements AreProductsAssignedToStockInterface
 {
     /**
+     * @var FetchRowsByRequestedSku
+     */
+    private readonly FetchRowsByRequestedSku $fetchRowsByRequestedSku;
+
+    /**
      * @param ResourceConnection $resourceConnection
+     * @param FetchRowsByRequestedSku|null $fetchRowsByRequestedSku
      */
     public function __construct(
-        private readonly ResourceConnection $resourceConnection
+        private readonly ResourceConnection $resourceConnection,
+        ?FetchRowsByRequestedSku $fetchRowsByRequestedSku = null
     ) {
+        $this->fetchRowsByRequestedSku = $fetchRowsByRequestedSku
+            ?? ObjectManager::getInstance()->get(FetchRowsByRequestedSku::class);
     }
 
     /**
@@ -25,38 +36,27 @@ class AreProductsAssignedToStock implements AreProductsAssignedToStockInterface
      */
     public function execute(array $skus, int $stockId): array
     {
-        $assigned = $this->loadAssigned($skus, $stockId);
-        $unmatched = $assigned;
+        $rows = $this->fetchRowsByRequestedSku->execute(
+            $skus,
+            'isi.sku',
+            fn (array $requestedSkus): Select => $this->createSelect($requestedSkus, $stockId)
+        );
         $result = [];
-        $unresolved = [];
         foreach ($skus as $sku) {
-            $key = strtolower((string) $sku);
-            $result[$sku] = $assigned[$key] ?? false;
-            if (!isset($assigned[$key])) {
-                $unresolved[$sku] = (string) $sku;
-            }
-            unset($unmatched[$key]);
-        }
-        // SKU collation can equate spellings that ASCII lowercase comparison cannot match.
-        if ($unmatched) {
-            foreach ($unresolved as $sku) {
-                $rows = $this->loadAssigned([$sku], $stockId);
-                $result[$sku] = $rows ? reset($rows) : false;
-            }
+            $result[$sku] = isset($rows[$sku]) && $rows[$sku]['count'] > 0;
         }
         return $result;
     }
 
     /**
-     * Load assignment flags keyed by ASCII lowercase SKU.
+     * Build the stock assignment query.
      *
      * @param string[]|int[] $skus
      * @param int $stockId
-     * @return array<string|int, bool>
+     * @return Select
      */
-    private function loadAssigned(array $skus, int $stockId): array
+    private function createSelect(array $skus, int $stockId): Select
     {
-        $skus = array_map('strval', $skus);
         $connection = $this->resourceConnection->getConnection();
         $select = $connection->select()->from(
             ['issl' => $this->resourceConnection->getTableName(StockSourceLink::TABLE_NAME_STOCK_SOURCE_LINK)],
@@ -80,11 +80,6 @@ class AreProductsAssignedToStock implements AreProductsAssignedToStockInterface
             ]
         );
 
-        $assigned = [];
-        foreach ($connection->fetchAll($select) as $item) {
-            $assigned[strtolower((string) $item['sku'])] = $item['count'] > 0;
-        }
-
-        return $assigned;
+        return $select;
     }
 }

@@ -7,7 +7,10 @@ declare(strict_types=1);
 
 namespace Magento\InventoryReservations\Model\ResourceModel;
 
+use Magento\Framework\App\ObjectManager;
 use Magento\Framework\App\ResourceConnection;
+use Magento\Framework\DB\Select;
+use Magento\Inventory\Model\ResourceModel\FetchRowsByRequestedSku;
 use Magento\InventoryReservationsApi\Model\GetReservationsQuantityBySkuListInterface;
 use Magento\InventoryReservationsApi\Model\ReservationInterface;
 use Magento\InventoryReservationsApi\Model\SourceReservationsConfig;
@@ -15,15 +18,24 @@ use Magento\InventoryReservationsApi\Model\SourceReservationsConfig;
 class GetReservationsQuantityBySkuList implements GetReservationsQuantityBySkuListInterface
 {
     /**
+     * @var FetchRowsByRequestedSku
+     */
+    private readonly FetchRowsByRequestedSku $fetchRowsByRequestedSku;
+
+    /**
      * @param ResourceConnection $resource
      * @param SourceReservationsConfig $sourceReservationsConfig
      * @param GetSourceAggregatedReservationsQuantity $getSourceAggregatedReservationsQuantity
+     * @param FetchRowsByRequestedSku|null $fetchRowsByRequestedSku
      */
     public function __construct(
         private readonly ResourceConnection $resource,
         private readonly SourceReservationsConfig $sourceReservationsConfig,
-        private readonly GetSourceAggregatedReservationsQuantity $getSourceAggregatedReservationsQuantity
+        private readonly GetSourceAggregatedReservationsQuantity $getSourceAggregatedReservationsQuantity,
+        ?FetchRowsByRequestedSku $fetchRowsByRequestedSku = null
     ) {
+        $this->fetchRowsByRequestedSku = $fetchRowsByRequestedSku
+            ?? ObjectManager::getInstance()->get(FetchRowsByRequestedSku::class);
     }
 
     /**
@@ -35,38 +47,27 @@ class GetReservationsQuantityBySkuList implements GetReservationsQuantityBySkuLi
             return $this->getSourceAggregatedReservationsQuantity->execute($skus, $stockId);
         }
 
-        $quantities = $this->loadQuantities($skus, $stockId);
-        $unmatched = $quantities;
+        $rows = $this->fetchRowsByRequestedSku->execute(
+            $skus,
+            'sku',
+            fn (array $requestedSkus): Select => $this->createSelect($requestedSkus, $stockId)
+        );
         $result = [];
-        $unresolved = [];
         foreach ($skus as $sku) {
-            $key = strtolower((string) $sku);
-            $result[$sku] = $quantities[$key] ?? 0.0;
-            if (!isset($quantities[$key])) {
-                $unresolved[$sku] = (string) $sku;
-            }
-            unset($unmatched[$key]);
-        }
-        // SKU collation can equate spellings that ASCII lowercase comparison cannot match.
-        if ($unmatched) {
-            foreach ($unresolved as $sku) {
-                $rows = $this->loadQuantities([$sku], $stockId);
-                $result[$sku] = $rows ? reset($rows) : 0.0;
-            }
+            $result[$sku] = isset($rows[$sku]) ? (float) $rows[$sku]['quantity'] : 0.0;
         }
         return $result;
     }
 
     /**
-     * Load reservation quantities keyed by ASCII lowercase SKU.
+     * Build the reservation quantity query.
      *
      * @param string[]|int[] $skus
      * @param int $stockId
-     * @return array<string|int, float>
+     * @return Select
      */
-    private function loadQuantities(array $skus, int $stockId): array
+    private function createSelect(array $skus, int $stockId): Select
     {
-        $skus = array_map('strval', $skus);
         $connection = $this->resource->getConnection();
         $reservationTable = $this->resource->getTableName('inventory_reservation');
 
@@ -82,11 +83,6 @@ class GetReservationsQuantityBySkuList implements GetReservationsQuantityBySkuLi
             ->where(ReservationInterface::SKU . ' IN (?)', $skus)
             ->group([ReservationInterface::STOCK_ID, ReservationInterface::SKU]);
 
-        $quantities = [];
-        foreach ($connection->fetchPairs($select) as $sku => $quantity) {
-            $quantities[strtolower((string) $sku)] = (float) $quantity;
-        }
-
-        return $quantities;
+        return $select;
     }
 }

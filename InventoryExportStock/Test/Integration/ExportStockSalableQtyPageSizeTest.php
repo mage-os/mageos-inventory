@@ -16,20 +16,24 @@ use Magento\Framework\App\ResourceConnection;
 use Magento\Framework\ObjectManagerInterface;
 use Magento\GroupedProduct\Test\Fixture\Product as GroupedProductFixture;
 use Magento\Inventory\Model\IsProductAssignedToStock\CacheStorage as AssignmentCacheStorage;
+use Magento\Inventory\Model\ResourceModel\AreProductsAssignedToStock;
 use Magento\InventoryApi\Test\Fixture\Source as SourceFixture;
 use Magento\InventoryApi\Test\Fixture\SourceItems as SourceItemsFixture;
 use Magento\InventoryApi\Test\Fixture\Stock as StockFixture;
 use Magento\InventoryApi\Test\Fixture\StockSourceLinks as StockSourceLinksFixture;
 use Magento\InventoryCatalog\Model\Cache\ProductIdsBySkusStorage;
 use Magento\InventoryCatalog\Model\Cache\ProductTypesBySkusStorage;
+use Magento\InventoryCatalogApi\Api\DefaultStockProviderInterface;
 use Magento\InventoryConfiguration\Model\LegacyStockItem\CacheStorage as LegacyStockItemCacheStorage;
 use Magento\InventoryExportStockApi\Api\ExportStockSalableQtyInterface;
 use Magento\InventoryIndexer\Model\GetStockItemData\CacheStorage as StockItemDataCacheStorage;
 use Magento\InventoryIndexer\Model\ResourceModel\GetStockItemsData;
+use Magento\InventoryIndexer\Model\ResourceModel\GetStockItemsDataCache;
 use Magento\InventoryReservations\Model\GetReservationsQuantity\CacheStorage as ReservationsCacheStorage;
 use Magento\InventoryReservationsApi\Model\ReservationInterface;
 use Magento\InventoryReservationsApi\Model\SourceReservationsConfig;
 use Magento\InventorySales\Model\GetProductAvailableQty\CacheStorage as AvailableQtyCacheStorage;
+use Magento\InventorySales\Model\ResourceModel\GetProductAvailableQtyBySkuList;
 use Magento\InventorySalesApi\Api\Data\SalesChannelInterface;
 use Magento\InventorySalesApi\Test\Fixture\StockSalesChannels as StockSalesChannelsFixture;
 use Magento\TestFramework\Fixture\AppArea;
@@ -77,7 +81,7 @@ use PHPUnit\Framework\TestCase;
         ],
         as: 'mix_grouped'
     ),
-    DataFixture(ProductFixture::class, ['sku' => 'É-1']),
+    DataFixture(ProductFixture::class, ['sku' => 'É-1', 'stock_item' => ['qty' => 12, 'is_in_stock' => 1]]),
     DataFixture(
         SourceItemsFixture::class,
         [
@@ -165,6 +169,70 @@ class ExportStockSalableQtyPageSizeTest extends TestCase
             ['mixß-52' => $mixRow],
             $loader->execute(['mixß-52', 'Mixẞ-52'], $stockId)
         );
+    }
+
+    public function testStockRowsMatchEverySpellingOnDefaultAndCustomStock(): void
+    {
+        $loader = $this->objectManager->get(GetStockItemsData::class);
+        $cachedLoader = $this->objectManager->get(GetStockItemsDataCache::class);
+        $defaultStockId = $this->objectManager->get(DefaultStockProviderInterface::class)->getId();
+        foreach ([$defaultStockId, $this->getStockId()] as $stockId) {
+            $row = $loader->execute(['É-1'], $stockId)['É-1'];
+            $this->assertSame(12.0, (float) $row['quantity']);
+            foreach (self::skuOrders() as $skus) {
+                $this->resetSkuCaches();
+                $cachedLoader->warmup(['É-1'], $stockId);
+                $rows = $loader->execute($skus, $stockId);
+                $cachedRows = $cachedLoader->execute($skus, $stockId);
+                foreach ($skus as $sku) {
+                    $this->assertSame($row, $loader->execute([$sku], $stockId)[$sku]);
+                    $this->assertSame($row, $rows[$sku]);
+                    $this->assertSame($row, $cachedRows[$sku]);
+                }
+            }
+        }
+    }
+
+    public function testMissingSkuContainingAliasTextKeepsIndexedRow(): void
+    {
+        $loader = $this->objectManager->get(GetStockItemsData::class);
+        $stockId = $this->getStockId();
+        $row = $loader->execute(['É-1'], $stockId)['É-1'];
+        $this->assertSame(12.0, (float) $row['quantity']);
+        foreach ([['Só as 1', 'É-1'], ['É-1', 'Só as 1']] as $skus) {
+            $this->assertSame(['É-1' => $row], $loader->execute($skus, $stockId));
+        }
+    }
+
+    public function testAvailableQuantityAndAssignmentMatchEverySpelling(): void
+    {
+        $stockId = $this->getStockId();
+        $loaders = [GetProductAvailableQtyBySkuList::class => 12.0, AreProductsAssignedToStock::class => true];
+        foreach ($loaders as $class => $expected) {
+            $loader = $this->objectManager->get($class);
+            foreach (self::skuOrders() as $skus) {
+                $rows = $loader->execute($skus, $stockId);
+                foreach ($skus as $sku) {
+                    $this->assertSame($expected, $loader->execute([$sku], $stockId)[$sku]);
+                    $this->assertSame($expected, $rows[$sku]);
+                }
+            }
+            $rows = $loader->execute(['Mixß-52', 'Mixẞ-52'], $stockId);
+            $this->assertSame($expected === true ? true : 58.0, $rows['Mixß-52']);
+            $this->assertSame($expected === true ? false : null, $rows['Mixẞ-52']);
+        }
+    }
+
+    private static function skuOrders(): array
+    {
+        return [
+            ['É-1', 'é-1', 'e-1'],
+            ['É-1', 'e-1', 'é-1'],
+            ['é-1', 'É-1', 'e-1'],
+            ['é-1', 'e-1', 'É-1'],
+            ['e-1', 'É-1', 'é-1'],
+            ['e-1', 'é-1', 'É-1'],
+        ];
     }
 
     private function resetSkuCaches(): void

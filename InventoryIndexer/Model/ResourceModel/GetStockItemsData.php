@@ -1,14 +1,18 @@
 <?php
 /**
- * Copyright 2023 Adobe
+ * Copyright 2026 Adobe
  * All Rights Reserved.
  */
 declare(strict_types=1);
 
 namespace Magento\InventoryIndexer\Model\ResourceModel;
 
+use Exception;
+use Magento\Framework\App\ObjectManager;
 use Magento\Framework\App\ResourceConnection;
+use Magento\Framework\DB\Select;
 use Magento\Framework\Exception\LocalizedException;
+use Magento\Inventory\Model\ResourceModel\FetchRowsByRequestedSku;
 use Magento\InventoryCatalogApi\Api\DefaultStockProviderInterface;
 use Magento\InventoryIndexer\Indexer\IndexStructure;
 use Magento\InventoryIndexer\Model\StockIndexTableNameResolverInterface;
@@ -20,6 +24,11 @@ use Magento\InventorySalesApi\Model\GetStockItemsDataInterface;
  */
 class GetStockItemsData implements GetStockItemsDataInterface
 {
+    /**
+     * @var FetchRowsByRequestedSku
+     */
+    private readonly FetchRowsByRequestedSku $fetchRowsByRequestedSku;
+
     /**
      * @var ResourceConnection
      */
@@ -45,13 +54,17 @@ class GetStockItemsData implements GetStockItemsDataInterface
      * @param StockIndexTableNameResolverInterface $stockIndexTableNameResolver
      * @param DefaultStockProviderInterface $defaultStockProvider
      * @param StockItemDataHandler $stockItemDataHandler
+     * @param FetchRowsByRequestedSku|null $fetchRowsByRequestedSku
      */
     public function __construct(
         ResourceConnection $resource,
         StockIndexTableNameResolverInterface $stockIndexTableNameResolver,
         DefaultStockProviderInterface $defaultStockProvider,
-        StockItemDataHandler $stockItemDataHandler
+        StockItemDataHandler $stockItemDataHandler,
+        ?FetchRowsByRequestedSku $fetchRowsByRequestedSku = null
     ) {
+        $this->fetchRowsByRequestedSku = $fetchRowsByRequestedSku
+            ?? ObjectManager::getInstance()->get(FetchRowsByRequestedSku::class);
         $this->resource = $resource;
         $this->stockIndexTableNameResolver = $stockIndexTableNameResolver;
         $this->defaultStockProvider = $defaultStockProvider;
@@ -63,9 +76,57 @@ class GetStockItemsData implements GetStockItemsDataInterface
      */
     public function execute(array $skus, int $stockId): array
     {
+        $results = [];
+
+        try {
+            $skuColumn = $this->defaultStockProvider->getId() === $stockId ? 'product_entity.sku' : IndexStructure::SKU;
+            $stockItemRows = $this->fetchRowsByRequestedSku->execute(
+                $skus,
+                $skuColumn,
+                fn (array $requestedSkus): Select => $this->createSelect($requestedSkus, $stockId)
+            );
+
+            if (!empty($stockItemRows)) {
+                foreach ($stockItemRows as $sku => $row) {
+                    $results[$sku] = [
+                        GetStockItemsDataInterface::QUANTITY => $row['quantity'],
+                        GetStockItemsDataInterface::IS_SALABLE => $row['is_salable'],
+                    ];
+                }
+            } else {
+                /**
+                 * Fallback to the legacy cataloginventory_stock_item table.
+                 * Caused by data absence in legacy cataloginventory_stock_status table
+                 * for disabled products assigned to the default stock.
+                 */
+                foreach ($skus as $sku) {
+                    if (!isset($results[$sku])) {
+                        $fallbackRow = $this->stockItemDataHandler->getStockItemDataFromStockItemTable(
+                            (string) $sku,
+                            $stockId
+                        );
+                        $results[$sku] = $fallbackRow ?: null;
+                    }
+                }
+            }
+        } catch (Exception $e) {
+            throw new LocalizedException(__('Could not receive Stock Item data'), $e);
+        }
+
+        return $results;
+    }
+
+    /**
+     * Build the stock item query.
+     *
+     * @param string[] $skus
+     * @param int $stockId
+     * @return Select
+     */
+    private function createSelect(array $skus, int $stockId): Select
+    {
         $connection = $this->resource->getConnection();
         $select = $connection->select();
-        $results = [];
 
         if ($this->defaultStockProvider->getId() === $stockId) {
             $select->from(
@@ -97,80 +158,6 @@ class GetStockItemsData implements GetStockItemsDataInterface
             );
         }
 
-        try {
-            $stockItemRows = $connection->fetchAll($select) ?: [];
-
-            if (!empty($stockItemRows)) {
-                foreach ($stockItemRows as $row) {
-                    $results[$row['sku']] = [
-                        GetStockItemsDataInterface::QUANTITY => $row['quantity'],
-                        GetStockItemsDataInterface::IS_SALABLE => $row['is_salable'],
-                    ];
-                }
-                $results = $this->normalizeResults($skus, $results);
-            } else {
-                /**
-                 * Fallback to the legacy cataloginventory_stock_item table.
-                 * Caused by data absence in legacy cataloginventory_stock_status table
-                 * for disabled products assigned to the default stock.
-                 */
-                foreach ($skus as $sku) {
-                    if (!isset($results[$sku])) {
-                        $fallbackRow = $this->stockItemDataHandler->getStockItemDataFromStockItemTable($sku, $stockId);
-                        $results[$sku] = $fallbackRow ?: null;
-                    }
-                }
-            }
-        } catch (\Exception $e) {
-            throw new LocalizedException(__('Could not receive Stock Item data'), $e);
-        }
-
-        return $results;
-    }
-
-    /**
-     * Return results with original SKUs as keys.
-     *
-     * @param array $originalSkus
-     * @param array $results
-     * @return array
-     */
-    private function normalizeResults(array $originalSkus, array $results): array
-    {
-        $requestedAsciiKeys = array_fill_keys(array_map('strtolower', $originalSkus), true);
-        $asciiResults = [];
-        $unclaimedResults = [];
-        foreach ($results as $sku => $result) {
-            $asciiKey = strtolower((string) $sku);
-            $asciiResults[$asciiKey] = $result;
-            if (!isset($requestedAsciiKeys[$asciiKey])) {
-                $unclaimedResults[$this->normalizeSku((string) $sku)] = $result;
-            }
-        }
-
-        $finalResults = [];
-        foreach (array_unique($originalSkus) as $sku) {
-            $asciiKey = strtolower((string) $sku);
-            $normalizedSku = $this->normalizeSku((string) $sku);
-            if (isset($results[$sku])) {
-                $finalResults[$sku] = $results[$sku];
-            } elseif (isset($asciiResults[$asciiKey])) {
-                $finalResults[$sku] = $asciiResults[$asciiKey];
-            } elseif (isset($unclaimedResults[$normalizedSku])) {
-                $finalResults[$sku] = $unclaimedResults[$normalizedSku];
-            }
-        }
-        return $finalResults;
-    }
-
-    /**
-     * Normalize SKU by converting it to lowercase.
-     *
-     * @param string $sku
-     * @return string
-     */
-    private function normalizeSku(string $sku): string
-    {
-        return mb_convert_case($sku, MB_CASE_LOWER, 'UTF-8');
+        return $select;
     }
 }

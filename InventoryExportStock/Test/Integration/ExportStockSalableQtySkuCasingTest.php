@@ -19,6 +19,8 @@ use Magento\InventoryApi\Test\Fixture\SourceItems as SourceItemsFixture;
 use Magento\InventoryApi\Test\Fixture\Stock as StockFixture;
 use Magento\InventoryApi\Test\Fixture\StockSourceLinks as StockSourceLinksFixture;
 use Magento\InventoryExportStockApi\Api\ExportStockSalableQtyInterface;
+use Magento\InventoryReservations\Model\ResourceModel\GetReservationsQuantityBySkuList;
+use Magento\InventoryReservations\Model\ResourceModel\GetSourceAggregatedReservationsQuantity;
 use Magento\InventoryReservationsApi\Model\ReservationInterface;
 use Magento\InventoryReservationsApi\Model\SourceReservationsConfig;
 use Magento\InventorySalesApi\Api\AreProductsSalableForRequestedQtyInterface;
@@ -55,6 +57,7 @@ use PHPUnit\Framework\TestCase;
     DataFixture(ProductFixture::class, ['sku' => 'CaseSku-2']),
     DataFixture(ProductFixture::class, ['sku' => 'Maß-52']),
     DataFixture(ProductFixture::class, ['sku' => 'Maẞ-52']),
+    DataFixture(ProductFixture::class, ['sku' => 'É-1']),
     DataFixture(
         SourceItemsFixture::class,
         [
@@ -198,6 +201,45 @@ class ExportStockSalableQtySkuCasingTest extends TestCase
         );
 
         $this->assertSame(['Maß-52' => true, 'Maẞ-52' => false], $assigned);
+    }
+
+    #[ConfigFixture(SourceReservationsConfig::XML_PATH_SOURCE_RESERVATIONS_ENABLED, 0)]
+    public function testReservationRowsMatchEveryRequestedSpelling(): void
+    {
+        $this->assertReservationRowsMatchEveryRequestedSpelling();
+    }
+
+    #[ConfigFixture(SourceReservationsConfig::XML_PATH_SOURCE_RESERVATIONS_ENABLED, 1)]
+    public function testSourceReservationRowsMatchEveryRequestedSpelling(): void
+    {
+        $this->assertReservationRowsMatchEveryRequestedSpelling($this->fixtures->get('source')->getSourceCode());
+    }
+
+    private function assertReservationRowsMatchEveryRequestedSpelling(?string $sourceCode = null): void
+    {
+        $this->insertReservation('É-1', 12, $sourceCode);
+        $this->insertReservation('Mixß-52', -5, $sourceCode);
+        foreach ([GetReservationsQuantityBySkuList::class, GetSourceAggregatedReservationsQuantity::class] as $class) {
+            $loader = $this->objectManager->get($class);
+            foreach ([
+                ['É-1', 'é-1', 'e-1'],
+                ['É-1', 'e-1', 'é-1'],
+                ['é-1', 'É-1', 'e-1'],
+                ['é-1', 'e-1', 'É-1'],
+                ['e-1', 'É-1', 'é-1'],
+                ['e-1', 'é-1', 'É-1'],
+            ] as $skus) {
+                $rows = $loader->execute($skus, $this->getStockId());
+                foreach ($skus as $sku) {
+                    $this->assertSame(12.0, $loader->execute([$sku], $this->getStockId())[$sku]);
+                    $this->assertSame(12.0, $rows[$sku]);
+                }
+            }
+            $this->assertSame(
+                ['Mixß-52' => -5.0, 'Mixẞ-52' => 0.0],
+                $loader->execute(['Mixß-52', 'Mixẞ-52'], $this->getStockId())
+            );
+        }
     }
 
     private function assertExportedDistinctSqlSkuGroups(?string $sourceCode = null): void

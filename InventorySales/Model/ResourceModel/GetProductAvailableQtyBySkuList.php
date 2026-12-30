@@ -7,18 +7,30 @@ declare(strict_types=1);
 
 namespace Magento\InventorySales\Model\ResourceModel;
 
+use Magento\Framework\App\ObjectManager;
 use Magento\Framework\App\ResourceConnection;
+use Magento\Framework\DB\Select;
+use Magento\Inventory\Model\ResourceModel\FetchRowsByRequestedSku;
 use Magento\InventoryApi\Api\Data\SourceItemInterface;
 use Magento\InventorySalesApi\Model\GetProductAvailableQtyBySkuListInterface;
 
 class GetProductAvailableQtyBySkuList implements GetProductAvailableQtyBySkuListInterface
 {
     /**
+     * @var FetchRowsByRequestedSku
+     */
+    private readonly FetchRowsByRequestedSku $fetchRowsByRequestedSku;
+
+    /**
      * @param ResourceConnection $resourceConnection
+     * @param FetchRowsByRequestedSku|null $fetchRowsByRequestedSku
      */
     public function __construct(
-        private readonly ResourceConnection $resourceConnection
+        private readonly ResourceConnection $resourceConnection,
+        ?FetchRowsByRequestedSku $fetchRowsByRequestedSku = null
     ) {
+        $this->fetchRowsByRequestedSku = $fetchRowsByRequestedSku
+            ?? ObjectManager::getInstance()->get(FetchRowsByRequestedSku::class);
     }
 
     /**
@@ -26,38 +38,29 @@ class GetProductAvailableQtyBySkuList implements GetProductAvailableQtyBySkuList
      */
     public function execute(array $skus, int $stockId): array
     {
-        $quantities = $this->loadQuantities($skus, $stockId);
-        $unmatched = $quantities;
+        $rows = $this->fetchRowsByRequestedSku->execute(
+            $skus,
+            'isi.sku',
+            fn (array $requestedSkus): Select => $this->createSelect($requestedSkus, $stockId)
+        );
         $result = [];
-        $unresolved = [];
         foreach ($skus as $sku) {
-            $key = strtolower((string) $sku);
-            $result[$sku] = $quantities[$key] ?? null;
-            if (!isset($quantities[$key])) {
-                $unresolved[$sku] = (string) $sku;
-            }
-            unset($unmatched[$key]);
-        }
-        // SKU collation can equate spellings that ASCII lowercase comparison cannot match.
-        if ($unmatched) {
-            foreach ($unresolved as $sku) {
-                $rows = $this->loadQuantities([$sku], $stockId);
-                $result[$sku] = $rows ? reset($rows) : null;
-            }
+            $result[$sku] = isset($rows[$sku]) && $rows[$sku]['count'] > 0
+                ? (float) $rows[$sku]['quantity']
+                : null;
         }
         return $result;
     }
 
     /**
-     * Load available quantities keyed by ASCII lowercase SKU.
+     * Build the available quantity query.
      *
      * @param string[]|int[] $skus
      * @param int $stockId
-     * @return array<string|int, float>
+     * @return Select
      */
-    private function loadQuantities(array $skus, int $stockId): array
+    private function createSelect(array $skus, int $stockId): Select
     {
-        $skus = array_map('strval', $skus);
         $connection = $this->resourceConnection->getConnection();
         $select = $connection->select()->from(
             ['issl' => $this->resourceConnection->getTableName('inventory_source_stock_link')],
@@ -91,13 +94,6 @@ class GetProductAvailableQtyBySkuList implements GetProductAvailableQtyBySkuList
                 'quantity' => new \Zend_Db_Expr(sprintf('SUM(isi.%s)', SourceItemInterface::QUANTITY)),
             ]
         );
-        $quantities = [];
-        foreach ($connection->fetchAll($select) as $item) {
-            if ($item['count'] > 0) {
-                $quantities[strtolower((string) $item['sku'])] = (float) $item['quantity'];
-            }
-        }
-
-        return $quantities;
+        return $select;
     }
 }
