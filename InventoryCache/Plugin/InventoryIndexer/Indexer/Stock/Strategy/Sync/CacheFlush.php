@@ -13,6 +13,9 @@ use Magento\InventoryIndexer\Indexer\Stock\Strategy\Sync;
 
 /**
  * Clean cache for specific products after non default stock reindex.
+ *
+ * @deprecated Products are processed as soon as their salability changes, which also cleans the cache
+ * @see \Magento\InventoryIndexer\Model\ProcessSalabilityChanges
  */
 class CacheFlush
 {
