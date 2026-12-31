@@ -36,6 +36,7 @@ class InventoryStockFilter implements CustomFilterInterface
     {
         $stockId = (int)$filter->getValue();
         $select = $collection->getSelect();
+        $connection = $collection->getConnection();
 
         $notAllowedProductTypes = array_keys(
             array_filter(
@@ -53,11 +54,9 @@ class InventoryStockFilter implements CustomFilterInterface
             'stock_source_link.source_code = inventory_source_item.source_code',
             []
         )->where(
-            'stock_source_link.stock_id = ?',
-            $stockId
-        )->orWhere(
-            'e.type_id IN (?)',
-            $notAllowedProductTypes
+            // A single condition keeps the OR in its own parentheses, so that the other filters still apply.
+            $connection->quoteInto('stock_source_link.stock_id = ?', $stockId)
+            . ' OR ' . $connection->quoteInto('e.type_id IN (?)', $notAllowedProductTypes)
         );
 
         // Prevent duplicates when a product has multiple source items in the same stock
