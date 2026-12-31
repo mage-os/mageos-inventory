@@ -9,7 +9,8 @@ describes the MSI (Multi-Source Inventory) project in more detail.
 
 ## Installation details
 
-This module is installed as part of Magento Open Source. It cannot be deleted or disabled.
+This module is installed as part of Magento Open Source. Disabling it removes the inventory stock
+fields from GraphQL together with the stock data caches used by GraphQL requests.
 
 ## Extension points and service contracts
 
