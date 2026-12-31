@@ -7,8 +7,10 @@ declare(strict_types=1);
 
 namespace Magento\InventoryLowQuantityNotification\Model\SourceItemConfiguration;
 
+use Magento\Framework\App\ObjectManager;
 use Magento\Framework\Exception\CouldNotSaveException;
 use Magento\Framework\Exception\InputException;
+use Magento\Inventory\Model\SourceItem\CanonicalizeSourceCodes;
 use Magento\InventoryLowQuantityNotification\Model\ResourceModel\SourceItemConfiguration\SaveMultiple
     as SaveMultipleResourceModel;
 use Magento\InventoryLowQuantityNotificationApi\Api\SourceItemConfigurationsSaveInterface;
@@ -30,15 +32,24 @@ class SaveMultiple implements SourceItemConfigurationsSaveInterface
     private $logger;
 
     /**
+     * @var CanonicalizeSourceCodes
+     */
+    private readonly CanonicalizeSourceCodes $canonicalizeSourceCodes;
+
+    /**
      * @param SaveMultipleResourceModel $saveMultipleResourceModel
      * @param LoggerInterface $logger
+     * @param CanonicalizeSourceCodes|null $canonicalizeSourceCodes
      */
     public function __construct(
         SaveMultipleResourceModel $saveMultipleResourceModel,
-        LoggerInterface $logger
+        LoggerInterface $logger,
+        ?CanonicalizeSourceCodes $canonicalizeSourceCodes = null
     ) {
         $this->saveMultipleResourceModel = $saveMultipleResourceModel;
         $this->logger = $logger;
+        $this->canonicalizeSourceCodes = $canonicalizeSourceCodes
+            ?? ObjectManager::getInstance()->get(CanonicalizeSourceCodes::class);
     }
 
     /**
@@ -50,6 +61,7 @@ class SaveMultiple implements SourceItemConfigurationsSaveInterface
             throw new InputException(__('Input data is empty'));
         }
         try {
+            $this->canonicalizeSourceCodes->execute($sourceItemConfigurations);
             $this->saveMultipleResourceModel->execute($sourceItemConfigurations);
         } catch (\Exception $e) {
             $this->logger->error($e->getMessage());

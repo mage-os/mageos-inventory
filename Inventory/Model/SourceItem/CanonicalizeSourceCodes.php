@@ -8,10 +8,9 @@ declare(strict_types=1);
 namespace Magento\Inventory\Model\SourceItem;
 
 use Magento\Inventory\Model\ResourceModel\GetCanonicalSourceCodes;
-use Magento\InventoryApi\Api\Data\SourceItemInterface;
 
 /**
- * Set the stored spelling of the source code on source items.
+ * Set the stored spelling of the source code on source items, stock source links and similar entities.
  */
 class CanonicalizeSourceCodes
 {
@@ -26,25 +25,25 @@ class CanonicalizeSourceCodes
     /**
      * Replace source codes in place, so that callers and plugins see the stored spelling. Unmatched codes are kept.
      *
-     * @param SourceItemInterface[] $sourceItems
+     * @param object[] $items Entities with getSourceCode() and setSourceCode()
      * @return void
      */
-    public function execute(array $sourceItems): void
+    public function execute(array $items): void
     {
         $sourceCodes = [];
-        foreach ($sourceItems as $sourceItem) {
-            $sourceCode = $sourceItem->getSourceCode();
+        foreach ($items as $item) {
+            $sourceCode = $item->getSourceCode();
             if ($sourceCode !== null) {
                 $sourceCodes[] = $sourceCode;
             }
         }
 
         $canonicalSourceCodes = $this->getCanonicalSourceCodes->execute(array_values(array_unique($sourceCodes)));
-        foreach ($sourceItems as $sourceItem) {
-            $sourceCode = $sourceItem->getSourceCode();
+        foreach ($items as $item) {
+            $sourceCode = $item->getSourceCode();
             $canonicalSourceCode = $sourceCode === null ? null : ($canonicalSourceCodes[$sourceCode] ?? $sourceCode);
             if ($canonicalSourceCode !== $sourceCode) {
-                $sourceItem->setSourceCode($canonicalSourceCode);
+                $item->setSourceCode($canonicalSourceCode);
             }
         }
     }

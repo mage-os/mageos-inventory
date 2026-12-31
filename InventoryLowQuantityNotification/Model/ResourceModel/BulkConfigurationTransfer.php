@@ -7,7 +7,9 @@ declare(strict_types=1);
 
 namespace Magento\InventoryLowQuantityNotification\Model\ResourceModel;
 
+use Magento\Framework\App\ObjectManager;
 use Magento\Framework\App\ResourceConnection;
+use Magento\Inventory\Model\ResourceModel\GetCanonicalSourceCodes;
 use Magento\InventoryCatalogApi\Model\GetProductTypesBySkusInterface;
 use Magento\InventoryConfigurationApi\Model\IsSourceItemManagementAllowedForProductTypeInterface;
 
@@ -32,19 +34,28 @@ class BulkConfigurationTransfer
     private $isSourceItemManagementAllowedForProductType;
 
     /**
+     * @var GetCanonicalSourceCodes
+     */
+    private readonly GetCanonicalSourceCodes $getCanonicalSourceCodes;
+
+    /**
      * @param ResourceConnection $resourceConnection
      * @param GetProductTypesBySkusInterface $getProductTypesBySkus
      * @param IsSourceItemManagementAllowedForProductTypeInterface $isSourceItemManagementAllowedForProductType
+     * @param GetCanonicalSourceCodes|null $getCanonicalSourceCodes
      * @SuppressWarnings(PHPMD.LongVariable)
      */
     public function __construct(
         ResourceConnection $resourceConnection,
         GetProductTypesBySkusInterface $getProductTypesBySkus,
-        IsSourceItemManagementAllowedForProductTypeInterface $isSourceItemManagementAllowedForProductType
+        IsSourceItemManagementAllowedForProductTypeInterface $isSourceItemManagementAllowedForProductType,
+        ?GetCanonicalSourceCodes $getCanonicalSourceCodes = null
     ) {
         $this->resourceConnection = $resourceConnection;
         $this->getProductTypesBySkus = $getProductTypesBySkus;
         $this->isSourceItemManagementAllowedForProductType = $isSourceItemManagementAllowedForProductType;
+        $this->getCanonicalSourceCodes = $getCanonicalSourceCodes
+            ?? ObjectManager::getInstance()->get(GetCanonicalSourceCodes::class);
     }
 
     /**
@@ -97,6 +108,7 @@ class BulkConfigurationTransfer
              * Collect information about items to be copied
              * and also create an array of items that are not presented in original source
              */
+            $destinationSource = $this->getCanonicalSourceCodes->execute([$destinationSource])[$destinationSource];
             $notPresentedSkus = $skusForDestination;
             $itemsAllowedToMove = [];
             foreach ($sourceQueryResult as $inventoryNotificationItem) {
