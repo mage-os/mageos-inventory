@@ -7,24 +7,59 @@ declare(strict_types=1);
 
 namespace Magento\InventorySales\Model\ResourceModel;
 
+use Magento\Framework\App\ObjectManager;
 use Magento\Framework\App\ResourceConnection;
+use Magento\Framework\DB\Select;
+use Magento\Inventory\Model\ResourceModel\FetchRowsByRequestedSku;
 use Magento\InventoryApi\Api\Data\SourceItemInterface;
 use Magento\InventorySalesApi\Model\GetProductAvailableQtyBySkuListInterface;
 
 class GetProductAvailableQtyBySkuList implements GetProductAvailableQtyBySkuListInterface
 {
     /**
+     * @var FetchRowsByRequestedSku
+     */
+    private readonly FetchRowsByRequestedSku $fetchRowsByRequestedSku;
+
+    /**
      * @param ResourceConnection $resourceConnection
+     * @param FetchRowsByRequestedSku|null $fetchRowsByRequestedSku
      */
     public function __construct(
-        private readonly ResourceConnection $resourceConnection
+        private readonly ResourceConnection $resourceConnection,
+        ?FetchRowsByRequestedSku $fetchRowsByRequestedSku = null
     ) {
+        $this->fetchRowsByRequestedSku = $fetchRowsByRequestedSku
+            ?? ObjectManager::getInstance()->get(FetchRowsByRequestedSku::class);
     }
 
     /**
      * @inheritDoc
      */
     public function execute(array $skus, int $stockId): array
+    {
+        $rows = $this->fetchRowsByRequestedSku->execute(
+            $skus,
+            'isi.sku',
+            fn (array $requestedSkus): Select => $this->createSelect($requestedSkus, $stockId)
+        );
+        $result = [];
+        foreach ($skus as $sku) {
+            $result[$sku] = isset($rows[$sku]) && $rows[$sku]['count'] > 0
+                ? (float) $rows[$sku]['quantity']
+                : null;
+        }
+        return $result;
+    }
+
+    /**
+     * Build the available quantity query.
+     *
+     * @param string[]|int[] $skus
+     * @param int $stockId
+     * @return Select
+     */
+    private function createSelect(array $skus, int $stockId): Select
     {
         $connection = $this->resourceConnection->getConnection();
         $select = $connection->select()->from(
@@ -59,12 +94,6 @@ class GetProductAvailableQtyBySkuList implements GetProductAvailableQtyBySkuList
                 'quantity' => new \Zend_Db_Expr(sprintf('SUM(isi.%s)', SourceItemInterface::QUANTITY)),
             ]
         );
-        $result = array_fill_keys($skus, null);
-        foreach ($connection->fetchAll($select) as $item) {
-            if ($item['count'] > 0) {
-                $result[$item['sku']] = (float) $item['quantity'];
-            }
-        }
-        return $result;
+        return $select;
     }
 }

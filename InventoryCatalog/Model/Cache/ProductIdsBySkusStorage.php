@@ -70,13 +70,13 @@ class ProductIdsBySkusStorage implements ResetAfterRequestInterface
     }
 
     /**
-     * Normalize SKU by converting it to lowercase.
+     * Use an ASCII lowercase SKU key, leaving non-ASCII letters unchanged to keep distinct database SKUs apart.
      *
      * @param string $sku
      * @return string
      */
     private function normalizeSku(string $sku): string
     {
-        return mb_convert_case($sku, MB_CASE_LOWER, 'UTF-8');
+        return strtolower($sku);
     }
 }
